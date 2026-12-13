@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 180" font-family="sans-serif">
+  <!-- План дома. Замените t1, l1, a1, f1 на ID своих элементов из конфигуратора -->
+  <g fill="none" stroke="#6b7280" stroke-width="4">
+    <path d="M10 10H290V170H10Z"/>
+    <path d="M160 10V75M160 115V170"/>
+  </g>
+  <!-- переключатель: щелчок по лампе включает и выключает t1 -->
+  <circle data-id="t1" data-on="#facc15" data-off="#9ca3af" cx="85" cy="55" r="18"/>
+  <!-- индикатор: свои цвета не заданы, выключенный просто бледнеет -->
+  <rect data-id="l1" x="190" y="35" width="40" height="30" rx="4" fill="#22c55e"/>
+  <!-- значение: единица берётся из конфигуратора, свой формат - в data-fmt -->
+  <text data-id="a1" x="85" y="130" font-size="22" text-anchor="middle" fill="#6b7280">0</text>
+  <!-- уровень: переменная p в style это доля от 0 до 1 между data-min и data-max -->
+  <rect x="250" y="80" width="24" height="76" fill="#e5e7eb"/>
+  <rect data-id="f1" data-on="#257de0" data-min="0" data-max="100" x="250" y="80" width="24" height="76" style="transform-origin:250px 156px;transform:scaleY(var(--p))"/>
+  <!-- переход на другой экран по его номеру -->
+  <g data-click="#1"><rect x="180" y="125" width="55" height="30" rx="6" fill="#257de0"/><text x="207" y="145" font-size="13" text-anchor="middle" fill="#fff">Назад</text></g>
+</svg>

@@ -1,0 +1,33 @@
+<!-- Стрелочный прибор. Первый отмеченный элемент - значение, шкала берётся из его min/max.
+     Параметр (необязательно): границы шкалы, например 0,50 -->
+<style>
+  svg { display: block; width: 100%; height: 100% }
+  text { fill: var(--ink); text-anchor: middle; font-weight: 600 }
+  .tick { stroke: var(--ink2); stroke-width: 1 }
+  #n { stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; transition: transform .4s; transform-origin: 50px 50px }
+</style>
+<svg viewBox="0 0 100 66" id="s">
+  <path d="M8 50A42 42 0 0 1 92 50" fill="none" stroke="var(--line)" stroke-width="4"/>
+  <line id="n" x1="50" y1="50" x2="14" y2="50"/>
+  <circle cx="50" cy="50" r="3.5" fill="var(--accent)"/>
+  <text id="v" x="50" y="64" font-size="9">—</text>
+</svg>
+<script>
+  var it = dash.items[0] || { min: 0, max: 100, unit: "" }, p = dash.param.split(",").map(Number)
+  var min = p.length === 2 ? p[0] : it.min, max = p.length === 2 ? p[1] : it.max, s = document.getElementById("s")
+  for (var i = 0; i <= 5; i++) {
+    var a = Math.PI * (1 - i / 5), l = document.createElementNS(s.namespaceURI, "line"), t = document.createElementNS(s.namespaceURI, "text")
+    l.setAttribute("class", "tick")
+    l.setAttribute("x1", 50 + 38 * Math.cos(a)); l.setAttribute("y1", 50 - 38 * Math.sin(a))
+    l.setAttribute("x2", 50 + 34 * Math.cos(a)); l.setAttribute("y2", 50 - 34 * Math.sin(a))
+    t.setAttribute("x", 50 + 28 * Math.cos(a)); t.setAttribute("y", 51 - 28 * Math.sin(a)); t.setAttribute("font-size", 5)
+    t.textContent = Math.round((min + (max - min) * i / 5) * 10) / 10
+    s.insertBefore(l, document.getElementById("n")); s.insertBefore(t, document.getElementById("n"))
+  }
+  dash.on(function (value, n) {
+    if (n !== 0) return
+    var k = Math.max(0, Math.min(1, (Number(value) - min) / (max - min))) || 0
+    document.getElementById("n").style.transform = "rotate(" + k * 180 + "deg)"
+    document.getElementById("v").textContent = value + " " + it.unit
+  })
+</script>
