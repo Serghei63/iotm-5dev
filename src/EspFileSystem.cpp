@@ -14,21 +14,36 @@ bool fileSystemInit()
     return true;
 }
 
+static unsigned long valuesSavedAt = 0;
+static uint32_t valuesSavedHash = 0;  // хэш значений, которые уже лежат в values.json
+
+static bool readJsonFile(const String& name, size_t maxSize, String& text)
+{
+    text = readFile(name, maxSize);
+    text.replace("\r\n", "");
+    if (text.startsWith("{")) return true;
+    if (FileFS.exists(filepath(name))) SerialPrint("E", F("FS"), name + F(" not loaded"));
+    return false;
+}
+
 void globalVarsSync()
 {
-    settingsFlashJson = readFile(F("settings.json"), 4096);
-    settingsFlashJson.replace("\r\n", "");
+    // Если файл не прочитался, остаются прежние значения: настройки в памяти - единственная верная копия
+    String text;
+    if (readJsonFile(F("settings.json"), SETTINGS_MAX_SIZE, text)) settingsFlashJson = std::move(text);
+    sysConfigRefresh();
 
-    valuesFlashJson = readFile(F("values.json"), 4096);
-    valuesFlashJson.replace("\r\n", "");
-    if (settingsFlashJson  ==  "failed")
-        return;
+    if (readJsonFile(F("values.json"), SETTINGS_MAX_SIZE, text)) valuesFlashJson = std::move(text);
+    if (!valuesFlashJson.startsWith("{")) valuesFlashJson = "{}";
+    valuesSavedHash = hashFNV1a(valuesFlashJson);
     mqttPrefix = jsonReadStr(settingsFlashJson, F("mqttPrefix"));
     jsonWriteStr_(settingsFlashJson, "id", chipId);
 
     mqttRootDevice = mqttPrefix + "/" + chipId;
 #ifdef LIBRETINY
     jsonWriteStr_(settingsFlashJson, "ip", ipToString(WiFi.localIP()));
+#elif defined(WIFI_BACKGROUND)
+    jsonWriteStr_(settingsFlashJson, "ip", wifiCurrentIp().toString());
 #else
     jsonWriteStr_(settingsFlashJson, "ip", WiFi.localIP().toString());
 #endif
@@ -41,36 +56,24 @@ void syncSettingsFlashJson()
     writeFile(F("settings.json"), settingsFlashJson);
 }
 
-void resetSettingsFlashByPanic()
-{
-    FileFS.rename("/config.json", "/config_bak.json");
-    /*
-    update.configJson = readFile("config.json", 4096 * 4);
-    update.layoutJson = readFile("layout.json", 4096 * 4);
-    update.scenarioTxt = readFile("scenario.txt", 4096 * 4);
-    writeFile(F("/config_bak.json"), update.configJson);
-    writeFile(F("/scenario_bak.txt"), update.scenarioTxt);
-    writeFile(F("/layout_bak.json"), update.layoutJson);
-    */
-    //update.configJson = "[]";
-    //update.scenarioTxt = "";
-    //update.layoutJson = "[]";
-    writeFile(F("/config.json"), "[]");
-    writeFile(F("/scenario.txt"), "");
-    writeFile(F("/layout.json"), "[]");
-}
-
-static unsigned long valuesSavedAt = 0;
-
 void syncValuesFlashJson()
 {
+    // Элемент мог получить прежнее значение, или оно успело измениться и вернуться: записывать то же самое незачем
+    uint32_t hash = hashFNV1a(valuesFlashJson);
+    if (hash == valuesSavedHash) {
+        needSaveValues = false;
+        return;
+    }
     valuesSavedAt = millis();
     // если записать не удалось, признак остаётся и попытка повторится
-    if (writeFile(F("values.json"), valuesFlashJson) == "success") needSaveValues = false;
+    if (writeFile(F("values.json"), valuesFlashJson) != "success") return;
+    valuesSavedHash = hash;
+    needSaveValues = false;
 }
 
 void saveValuesNow()
 {
+    for (std::list<IoTItem*>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) (*it)->onSaveValues();
     if (needSaveValues) syncValuesFlashJson();
 }
 
@@ -98,11 +101,13 @@ const String getUniqueId(const char* name)
 
 const String getWebVersion()
 {
-    String text = readFile("/index.html", 2000);
-    text = selectFromMarkerToMarker(text, "title", 1);
-    text = selectFromMarkerToMarker(text, " ", 2);
-    text.replace("</", "");
-    text.replace(".", "");
+    String text = readFile(F("/index.html"), 2000);
+    int start = text.indexOf(F("<title>"));
+    int end = text.indexOf(F("</title>"));
+    if (start < 0 || end < start) return F("not found");
+    text = text.substring(start + 7, end);  // например "Manager 4.6.2", версия - последнее слово
+    text.trim();
+    text = text.substring(text.lastIndexOf(' ') + 1);
     return text;
 }
 
@@ -164,7 +169,7 @@ uint32_t getFlashChipIdNew()
 const String getMacAddress()
 {
     uint8_t mac[6];
-    char buf[13] = { 0 };
+    char buf[18] = { 0 };  // MACSTR в SDK с двоеточиями: 17 символов и завершающий ноль
 #if defined(ESP8266)
     WiFi.macAddress(mac);
     sprintf(buf, MACSTR, MAC2STR(mac));  

@@ -76,19 +76,19 @@ class TelegramLT : public IoTItem {
         HTTPClient http;
         http.setTimeout(8000);
         http.begin(client, TGLT_RELAY_URL);
-        http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-        String httpRequestData = "url=https://api.telegram.org/bot" + _token + "/sendmessage?chat_id=" + _chatID + "&text=" + tgltUrlEncode(msg);
+        http.addHeader(F("Content-Type"), F("application/x-www-form-urlencoded"));
+        String httpRequestData = String(F("url=https://api.telegram.org/bot")) + _token + F("/sendmessage?chat_id=") + _chatID + "&text=" + tgltUrlEncode(msg);
         int httpResponseCode = http.POST(httpRequestData);
         String payload = http.getString();
         http.end();
         SerialPrint("<-", F("Telegram"), "chat ID: " + _chatID + ", msg: " + msg);
-        SerialPrint("->", F("Telegram"), "chat ID: " + _chatID + ", server: " + httpResponseCode);
+        SerialPrint("->", F("Telegram"), "chat ID: " + _chatID + F(", server: ") + httpResponseCode);
 
         bool ok = strstr(payload.c_str(), "{\"ok\":true") != nullptr;
         if (ok)
             _prevMsg = msg;  // запоминаем только доставленное, иначе повтор после сбоя блокируется
         else
-            Serial.printf("Telegram error, msg from server: %s\n", payload.c_str());
+            Serial.printf_P(PSTR("Telegram error, msg from server: %s\n"), payload.c_str());
         value.valD = ok ? 1 : 0;
         regEvent(value.valD, payload);
         return ok;
@@ -104,7 +104,7 @@ class TelegramLT : public IoTItem {
         unsigned long nextDelay = _retryDelay ? _retryDelay * 2 : 30000UL;
         bool ok = postMsg(msg);
         if (ok) left = 0;
-        else if (!left) SerialPrint("E", F("Telegram"), "message not delivered: " + msg);
+        else if (!left) SerialPrint("E", F("Telegram"), String(F("message not delivered: ")) + msg);
         scheduleRetry(msg, left, nextDelay);
     }
 

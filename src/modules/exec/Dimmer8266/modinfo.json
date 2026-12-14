@@ -7,7 +7,7 @@
             "type": "Writing",
             "subtype": "Dimmer8266",
             "id": "fan",
-            "widget": "range",
+            "widget": "range100",
             "page": "Кнопки",
             "descr": "Вентилятор",
             "int": 0,

@@ -217,6 +217,10 @@
                 "active": false
             },
             {
+                "path": "src/modules/virtual/Runtime",
+                "active": true
+            },
+            {
                 "path": "src/modules/virtual/Timer",
                 "active": true
             },
@@ -395,6 +399,10 @@
                 "active": false
             },
             {
+                "path": "src/modules/sensors/Pressure",
+                "active": true
+            },
+            {
                 "path": "src/modules/sensors/Pzem004t",
                 "active": false
             },
@@ -457,8 +465,12 @@
                 "active": false
             },
             {
+                "path": "src/modules/exec/BurstFireSSR",
+                "active": true
+            },
+            {
                 "path": "src/modules/exec/ButtonIn",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/ButtonOut",

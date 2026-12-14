@@ -145,7 +145,7 @@ public:
             double transit, sunrise, sunset;
             calcSunriseSunset(year, month, day, _lat, _long, transit, sunrise, sunset);
 
-            int utc_offset = jsonReadInt(settingsFlashJson, F("timezone"));
+            int utc_offset = sysConfig.timezone;
 
             char str[6];
             IoTValue valTmp;
@@ -174,7 +174,7 @@ public:
             double transit, sunrise, sunset;
             calcSunriseSunset(year, month, day, _lat, _long, transit, sunrise, sunset);
 
-            int utc_offset = jsonReadInt(settingsFlashJson, F("timezone"));
+            int utc_offset = sysConfig.timezone;
 
             char str[6];
             IoTValue valTmp;
@@ -204,7 +204,7 @@ public:
             double transit, sunrise, sunset;
             calcSunriseSunset(year, month, day, _lat, _long, transit, sunrise, sunset);
 
-            int utc_offset = jsonReadInt(settingsFlashJson, F("timezone"));
+            int utc_offset = sysConfig.timezone;
 
             char str[6];
             IoTValue valTmp;
@@ -458,7 +458,7 @@ public:
         { // получаем час из какого-то элемента и переводим его в UTC
 
             int h = selectToMarker(param[0].valS, ":").toInt();
-            int utc_offset = jsonReadInt(settingsFlashJson, F("timezone"));
+            int utc_offset = sysConfig.timezone;
             IoTValue valTmp;
             valTmp.isDecimal = true;
             valTmp.valD = h - utc_offset;

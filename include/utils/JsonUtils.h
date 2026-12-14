@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Global.h"
+#include <functional>
 
 extern String jsonReadStrDoc(DynamicJsonDocument& doc, String name);
 extern void jsonWriteStrDoc(DynamicJsonDocument& doc, String name, String value);
@@ -32,3 +33,5 @@ extern void jsonMergeDocs(JsonObject dest, JsonObjectConst src);
 // дописывает к out строку в кавычках с JSON-экранированием, для сборки коротких сообщений без документа ArduinoJson
 extern void jsonAppendString(String& out, const String& str);
 extern void jsonErrorDetected();
+// несколько изменений json за один разбор: fill(doc) записывает поля в документ
+extern bool jsonUpdate(String& json, const std::function<void(JsonDocument& doc)>& fill);

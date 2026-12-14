@@ -17,13 +17,25 @@ private:
     String interim;
     int enable = 1;
     int _direction = 0;
+    int _releCmd = -1;  // последняя команда реле, -1 - команд ещё не было
+
+    // Реле управляем, только когда его состояние должно измениться.
+    // Реле с интервалом само выключается по времени, ему команду повторяем, как продление
+    void setRele(int state)
+    {
+        IoTItem *rele = findIoTItem(_rele);
+        if (!rele) return;
+        if (_releCmd == state && rele->getInterval() == 0 && rele->getValue().toFloat() == state) return;
+        _releCmd = state;
+        rele->setValue(state ? "1" : "0", true);
+    }
 
 public:
     ThermostatGIST(String parameters) : IoTItem(parameters)
     {
         jsonRead(parameters, "set_id", _set_id);
         jsonRead(parameters, "term_id", _term_id);
-        jsonRead(parameters, "term_rezerv_id", _term_rezerv_id);
+        jsonRead(parameters, F("term_rezerv_id"), _term_rezerv_id);
         jsonRead(parameters, "gist", _gist);
         jsonRead(parameters, "rele", _rele);
         jsonRead(parameters, "direction", _direction);
@@ -51,38 +63,16 @@ public:
             {
                 if (enable)
                 {
-                    setValue("штатный режим");
+                    setValue(F("штатный режим"));
                 }
                 // работаем по основному датчику
                 if (pv >= sp + _gist && enable)
                 {
-                    tmp = findIoTItem(_rele);
-                    if (tmp)
-                    {
-                        if (_direction)
-                        {
-                            tmp->setValue("0", true);
-                        }
-                        else
-                        {
-                            tmp->setValue("1", true);
-                        }
-                    }
+                    setRele(_direction ? 0 : 1);
                 }
                 if (pv <= sp - _gist && enable)
                 {
-                    tmp = findIoTItem(_rele);
-                    if (tmp)
-                    {
-                        if (_direction)
-                        {
-                            tmp->setValue("1", true);
-                        }
-                        else
-                        {
-                            tmp->setValue("0", true);
-                        }
-                    }
+                    setRele(_direction ? 1 : 0);
                 }
             }
             else
@@ -101,44 +91,22 @@ public:
                     {
                         if (enable)
                         {
-                            setValue("резервный датчик");
+                            setValue(F("резервный датчик"));
                         }
                         if (pv2 >= sp + _gist && enable)
                         {
-                            tmp = findIoTItem(_rele);
-                            if (tmp)
-                            {
-                                if (_direction)
-                                {
-                                    tmp->setValue("0", true);
-                                }
-                                else
-                                {
-                                    tmp->setValue("1", true);
-                                }
-                            }
+                            setRele(_direction ? 0 : 1);
                         }
                         if (pv2 <= sp - _gist && enable)
                         {
-                            tmp = findIoTItem(_rele);
-                            if (tmp)
-                            {
-                                if (_direction)
-                                {
-                                    tmp->setValue("1", true);
-                                }
-                                else
-                                {
-                                    tmp->setValue("0", true);
-                                }
-                            }
+                            setRele(_direction ? 1 : 0);
                         }
                     }
                     else
                     {
                         if (enable)
                         {
-                            setValue("ошибка резервного датчика");
+                            setValue(F("ошибка резервного датчика"));
                         }
                     }
                 }
@@ -146,7 +114,7 @@ public:
                 {
                     if (enable)
                     {
-                        setValue("ошибка датчика температуры");
+                        setValue(F("ошибка датчика температуры"));
                     }
                 }
             }
@@ -154,7 +122,7 @@ public:
         else
         {
             // если не заполнены настройки термостата
-            setValue("ошибка настройки термостата");
+            setValue(F("ошибка настройки термостата"));
         }
 
         pv_last = pv;
@@ -171,11 +139,11 @@ public:
                     enable = param[0].valD;
                     if (enable)
                     {
-                        setValue("включен");
+                        setValue(F("включен"));
                     }
                     else
                     {
-                        setValue("выключен");
+                        setValue(F("выключен"));
                     }
                 }
             }
@@ -195,7 +163,7 @@ GyverPID *instanceregulator(float _KP, float _KI, float _KD, int interval, boole
         regulator = new GyverPID(_KP, _KI, _KD, interval); // коэф. П, коэф. И, коэф. Д, период дискретизации dt (с)
         regulator->setDirection(setDirection);             // направление регулирования (NORMAL/REVERSE). ПО УМОЛЧАНИЮ СТОИТ NORMAL
         regulator->setLimits(setLimitsMIN, setLimitsMAX);  // пределы. ПО УМОЛЧАНИЮ СТОЯТ 0 И 100
-        SerialPrint("i", F("ThermostatPID"), " _KP:" + String(_KP) + " _KI:" + String(_KI) + " _KD:" + String(_KD) + " interval:" + String(interval) + " _setLimitsMIN:" + String(setLimitsMIN) + " _setLimitsMAX:" + String(setLimitsMAX) + " Direction:" + String(setDirection));
+        SerialPrint("i", F("ThermostatPID"), " _KP:" + String(_KP) + " _KI:" + String(_KI) + " _KD:" + String(_KD) + F(" interval:") + String(interval) + F(" _setLimitsMIN:") + String(setLimitsMIN) + F(" _setLimitsMAX:") + String(setLimitsMAX) + F(" Direction:") + String(setDirection));
         // GyverPID regulator(_KP, _KI, _KD, interval);
     }
     return regulator;
@@ -233,9 +201,9 @@ public:
         jsonRead(parameters, "rele", _rele);
 
         // GyverPID
-        jsonRead(parameters, "setDirection", _setDirection);
-        jsonRead(parameters, "setLimitsMIN", _setLimitsMIN);
-        jsonRead(parameters, "setLimitsMAX", _setLimitsMAX);
+        jsonRead(parameters, F("setDirection"), _setDirection);
+        jsonRead(parameters, F("setLimitsMIN"), _setLimitsMIN);
+        jsonRead(parameters, F("setLimitsMAX"), _setLimitsMAX);
 
         // в процессе работы можно менять коэффициенты
         // instanceregulator(_KP, _KI, _KD, interval)->Kp = _KP;
@@ -312,14 +280,14 @@ protected:
             instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX)->setpoint = sp;
             instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX)->input = pv;
             value.valD = instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX)->getResult();
-            SerialPrint("i", F("ThermostatPID"), " _KP:" + String(_KP) + " _KI:" + String(_KI) + " _KD:" + String(_KD) + " interval:" + String(interval) + " _setLimitsMIN:" + String(_setLimitsMIN) + " _setLimitsMAX:" + String(_setLimitsMAX) + " Direction:" + String(_setDirection));
-            SerialPrint("i", F("ThermostatPID"), "setpoint: " + String(sp) + " input: " + String(pv));
-            regEvent(value.valD, "ThermostatPID", false, true);
+            SerialPrint("i", F("ThermostatPID"), " _KP:" + String(_KP) + " _KI:" + String(_KI) + " _KD:" + String(_KD) + F(" interval:") + String(interval) + F(" _setLimitsMIN:") + String(_setLimitsMIN) + F(" _setLimitsMAX:") + String(_setLimitsMAX) + F(" Direction:") + String(_setDirection));
+            SerialPrint("i", F("ThermostatPID"), String(F("setpoint: ")) + String(sp) + " input: " + String(pv));
+            regEvent(value.valD, F("ThermostatPID"), false, true);
         }
         else
         {
             value.valD = 0;
-            regEvent(value.valD, "ThermostatPID", false, true);
+            regEvent(value.valD, F("ThermostatPID"), false, true);
         }
         pv_last = pv;
     }
@@ -463,7 +431,7 @@ public:
         //        jsonRead(parameters, "set_id", _set_id);
         //        jsonRead(parameters, "term_id", _term_id);
         jsonRead(parameters, "iv_k", _iv_k);
-        jsonRead(parameters, "outside_id", _outside_id);
+        jsonRead(parameters, F("outside_id"), _outside_id);
     }
 
 protected:
@@ -497,7 +465,7 @@ protected:
         {
 
             value.valD = curve(_iv_k, outside_temp);
-            regEvent(value.valD, "ThermostatETK");
+            regEvent(value.valD, F("ThermostatETK"));
         }
     }
 
@@ -521,7 +489,7 @@ public:
         jsonRead(parameters, "set_id", _set_id);
         jsonRead(parameters, "term_id", _term_id);
         jsonRead(parameters, "iv_k", _iv_k);
-        jsonRead(parameters, "outside_id", _outside_id);
+        jsonRead(parameters, F("outside_id"), _outside_id);
     }
 
 protected:
@@ -573,7 +541,7 @@ protected:
         if (sp && pv && _iv_k && outside_temp)
         {
             value.valD = curve2(sp, pv, _iv_k, outside_temp);
-            regEvent(value.valD, "ThermostatETK2");
+            regEvent(value.valD, F("ThermostatETK2"));
         }
     }
 

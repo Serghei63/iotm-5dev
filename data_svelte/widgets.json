@@ -311,6 +311,17 @@
         "debounce": 500
     },
     {
+        "name": "range100",
+        "label": "Ползунок 0–100",
+        "widget": "range",
+        "descrColor": "red",
+        "after": "%",
+        "k": 1,
+        "min": 0,
+        "max": 100,
+        "debounce": 500
+    },
+    {
         "name": "rangeServo",
         "label": "Ползунок (Servo)",
         "widget": "range",
@@ -391,7 +402,7 @@
         "name": "anydataBar",
         "label": "давление Bar",
         "widget": "anydata",
-        "after": "Kg/cm²",
+        "after": "bar",
         "icon": "speedometer"
     },
     {

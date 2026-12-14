@@ -70,6 +70,7 @@
 //#define WEBSOCKETS_SAVE_RAM
 
 #if defined(ESP8266)
+#define WEBSOCKETS_SAVE_RAM
 #define WEBSOCKETS_YIELD() delay(0)
 #define WEBSOCKETS_YIELD_MORE() delay(1)
 #elif defined(ESP32)

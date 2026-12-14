@@ -13,22 +13,22 @@ void scanI2C() {
         error = Wire.endTransmission();
  
         if (error == 0){
-            message += "I2C device found at address 0x";
+            message += F("I2C device found at address 0x");
             message += uint64ToStringIoTM(address, 16);
             message += " !";
  
             nDevices++;
         }
         else if (error==4) {
-            message += "Unknow error at address 0x";
+            message += F("Unknow error at address 0x");
             message += uint64ToStringIoTM(address, 16);
         } 
     }
     if (nDevices == 0)
-        message += "No I2C devices found\n";
+        message += F("No I2C devices found\n");
     else
         message += "done\n";
 
-    SerialPrint("i", "I2C Scaner", message);
+    SerialPrint("i", F("I2C Scaner"), message);
 }
 #endif

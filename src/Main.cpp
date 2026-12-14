@@ -25,6 +25,7 @@ void elementsLoop() {
     for (std::list<IoTItem *>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
         if (benchTaskItem) benchTaskItem->preTaskFunction((*it)->getID());
         (*it)->loop();
+        loopStatPart(*it);
         if (benchTaskItem) benchTaskItem->postTaskFunction((*it)->getID());
         // if ((*it)->iAmDead) {
         if (!((*it)->iAmLocal) && (*it)->getIntFromNet() == -1) {
@@ -36,7 +37,10 @@ void elementsLoop() {
 
     handleOrder();
     handleEvent();
+    loopStatPart(F("сценарии"));
 }
+
+#define WIFI_START_WAIT_MS 30000UL  // предельная задержка события onStart при включении
 
 #define SETUPBASE_ERRORMARKER 0
 #define SETUPCONF_ERRORMARKER 1
@@ -108,6 +112,7 @@ void setup() {
     //Привязка коллбэк функции для вызова при перезагрузке
     esp_register_shutdown_handler(debugUpdate);
 #endif // RESTART_DEBUG_INFO
+    safeStartInit();
     // Печать или оправка отладочной информации
     printDebugTrace();
     startWatchDog();
@@ -120,11 +125,11 @@ void setup() {
     // инициализация файловой системы
     fileSystemInit();
     Serial.println(F("------------------------"));
-    Serial.println("FIRMWARE NAME     " + String(FIRMWARE_NAME));
-    Serial.println("FIRMWARE VERSION  " + String(FIRMWARE_VERSION));
-    Serial.println("WEB VERSION       " + getWebVersion());
+    Serial.println(String(F("FIRMWARE NAME     ")) + String(FIRMWARE_NAME));
+    Serial.println(String(F("FIRMWARE VERSION  ")) + String(FIRMWARE_VERSION));
+    Serial.println(String(F("WEB VERSION       ")) + getWebVersion());
     const String buildTime = String(BUILD_DAY) + "." + String(BUILD_MONTH) + "." + String(BUILD_YEAR) + " " + String(BUILD_HOUR) + ":" + String(BUILD_MIN) + ":" + String(BUILD_SEC);
-    Serial.println("BUILD TIME        " + buildTime);
+    Serial.println(String(F("BUILD TIME        ")) + buildTime);
     jsonWriteStr_(errorsHeapJson, F("bt"), buildTime);
     Serial.println(F("------------------------"));
 
@@ -157,41 +162,17 @@ void setup() {
 #endif
         SerialPrint("i", "i2c", F("i2c pins overriding done"));
     }
-#if defined(RESTART_DEBUG_INFO)
-  esp_reset_reason_t esp_reason = esp_reset_reason();
-  if (esp_reason == ESP_RST_UNKNOWN || esp_reason == ESP_RST_POWERON) 
-    bootloop_panic_count = 0;
-/*   else if (bootloop_panic_count == 3 || bootloop_panic_count == 0 ) bootloop_panic_count = 1;
-  else if (bootloop_panic_count == 2) bootloop_panic_count = 3;
-  else if (bootloop_panic_count == 1) bootloop_panic_count = 2;
-  else bootloop_panic_count = 0; */
-     Serial.println("bootloop_panic_count     " + String(bootloop_panic_count));
-    if (bootloop_panic_count >3 )
-    {
-        //resetSettingsFlashByPanic();
-        bootloop_panic_count = 0;
-    }      
-    if (bootloop_panic_count >= 3)
-    {
-        resetSettingsFlashByPanic();
-        bootloop_panic_count = -1;
-    } 
-    if (bootloop_panic_count == -1)
-    {
-        SerialPrint("E", "CORE", F("CONFIG and SCENARIO reset !!!"));
-        bootloop_panic_count = 0;
-        ESP.restart();
-    } 
-#endif // RESTART_DEBUG_INFO
     // настраиваем микроконтроллер
-    configure("/config.json");
+    // после нескольких сбоев подряд запускаемся без конфигурации и сценария, чтобы до платы можно было добраться
+    if (safeStartActive()) jsonWriteInt(errorsHeapJson, F("safe"), 1);
+    else configure("/config.json");
 
     stopErrorMarker(SETUPCONF_ERRORMARKER);
 
     initErrorMarker(SETUPSCEN_ERRORMARKER);
 
     // подготавливаем сценарии
-    iotScen.loadScenario("/scenario.txt");
+    if (!safeStartActive()) iotScen.loadScenario("/scenario.txt");
     // создаем событие завершения инициализации основных моментов для возможности выполнения блока кода при загрузке
     createItemFromNet("onInit", "1", 1);
 //    elementsLoop(); //Для работы MQTT Брокера перенес ниже, иначе брокер падает если вызван до routerConnect();
@@ -201,7 +182,9 @@ void setup() {
     initErrorMarker(SETUPINET_ERRORMARKER);
 
 // подключаемся к роутеру
-#ifndef WIFI_ASYNC
+#if defined(WIFI_BACKGROUND)
+    wifiInit();
+#elif !defined(WIFI_ASYNC)
     routerConnect();
 #else
     WiFiUtilsItit();
@@ -237,7 +220,7 @@ void setup() {
     // инициализация задач переодического выполнения
     periodicTasksInit();
 
-#if !defined(WIFI_ASYNC)
+#if !defined(WIFI_ASYNC) && !defined(WIFI_BACKGROUND)
     // Перенесли после получения IP, так как теперь работа WiFi асинхронная
     // запуск работы udp
     addThisDeviceToList();
@@ -247,7 +230,9 @@ void setup() {
     #endif
 #endif    
     // создаем событие завершения конфигурирования для возможности выполнения блока кода при загрузке
+#ifndef WIFI_BACKGROUND
     createItemFromNet("onStart", "1", 1);
+#endif
 
     stInit();
 
@@ -283,9 +268,6 @@ void setup() {
     //Serial.println("--------test end---------");
 
     stopErrorMarker(SETUPLAST_ERRORMARKER);
-#if defined(RESTART_DEBUG_INFO)    
-    bootloop_panic_count = 0;
-#endif // RESTART_DEBUG_INFO
 }
 
 void loop() {
@@ -306,16 +288,34 @@ void loop() {
 #ifdef LOOP_DEBUG
     unsigned long st = millis();
 #endif
+    safeStartLoop();
+    loopStatBegin();
+#ifdef WIFI_BACKGROUND
+    wifiLoop();
+    loopStatPart(F("Wi-Fi"));
+    // onStart, как и раньше, наступает после первой попытки подключения: в сценарии по нему могут
+    // отправлять сообщение. Но дольше WIFI_START_WAIT_MS его не задерживаем
+    static bool started = false;
+    if (!started && (wifiFirstResult() || millis() > WIFI_START_WAIT_MS)) {
+        started = true;
+        createItemFromNet("onStart", "1", 1);
+    }
+#endif
     if (benchLoadItem) benchLoadItem->preLoadFunction();
     if (benchTaskItem) benchTaskItem->preTaskFunction("TickerScheduler");
     initErrorMarker(TICKER_ERRORMARKER);
     ts.update();
+    loopStatPart(F("задачи"));
     stopErrorMarker(TICKER_ERRORMARKER);
+#ifdef UDP_ENABLED
+    udpLoop();
+#endif
     if (benchTaskItem) benchTaskItem->postTaskFunction("TickerScheduler");
     if (benchTaskItem) benchTaskItem->preTaskFunction("webServer");
 #ifdef STANDARD_WEB_SERVER
     initErrorMarker(HTTP_ERRORMARKER);
     HTTP.handleClient();
+    loopStatPart(F("веб-сервер"));
     stopErrorMarker(HTTP_ERRORMARKER);
 #endif
     if (benchTaskItem) benchTaskItem->postTaskFunction("webServer");
@@ -323,18 +323,24 @@ void loop() {
 #ifdef STANDARD_WEB_SOCKETS
     initErrorMarker(SOCKETS_ERRORMARKER);
     standWebSocket.loop();
+    wsSendLoop();
+    loopStatPart(F("веб-сокет"));
+    reconfigureIfAsked();
+    loopStatPart(F("новая конфигурация"));
     stopErrorMarker(SOCKETS_ERRORMARKER);
 #endif
     if (benchTaskItem) benchTaskItem->postTaskFunction("webSocket");
     if (benchTaskItem) benchTaskItem->preTaskFunction("mqtt");
     initErrorMarker(MQTT_ERRORMARKER);
     mqttLoop();
+    loopStatPart(F("MQTT"));
     stopErrorMarker(MQTT_ERRORMARKER);
     if (benchTaskItem) benchTaskItem->postTaskFunction("mqtt");
     initErrorMarker(MODULES_ERRORMARKER);
     elementsLoop();
     stopErrorMarker(MODULES_ERRORMARKER);
     if (benchLoadItem) benchLoadItem->postLoadFunction();
+    loopStatEnd();
     // #ifdef LOOP_DEBUG
     //     loopPeriod = millis() - st;
     //     if (loopPeriod > 2) Serial.println(loopPeriod);

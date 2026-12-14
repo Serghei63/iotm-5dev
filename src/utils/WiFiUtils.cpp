@@ -37,20 +37,20 @@ void addPortMap(String TCP_UDP, String maddr, u16_t mport, String daddr, u16_t d
   ip_portmap_add(tcp_udp, stringToIp(maddr), mport, stringToIp(daddr), dport);
   SerialPrint("i", "WIFI", "Add port map: " + String(tcp_udp) + ", " + maddr + ":" + String(mport) + " -> " + daddr + ":" + String(dport));
 #else
-  SerialPrint("E", "WIFI", "Add port map: ERROR, change board to esp32_wifirep");
+  SerialPrint("E", "WIFI", F("Add port map: ERROR, change board to esp32_wifirep"));
 #endif
 }
 
 
 
 // Читает сети из настроек. Паролей всегда не меньше, чем сетей: недостающий пароль считаем пустым (открытая сеть)
-static void readNetworks(std::vector<String> &ssids, std::vector<String> &passwords)
+void readNetworks(std::vector<String> &ssids, std::vector<String> &passwords)
 {
-  jsonReadArray(settingsFlashJson, "routerssid", ssids);
-  jsonReadArray(settingsFlashJson, "routerpass", passwords);
+  jsonReadArray(settingsFlashJson, F("routerssid"), ssids);
+  jsonReadArray(settingsFlashJson, F("routerpass"), passwords);
   if (passwords.size() < ssids.size())
   {
-    SerialPrint("i", "WIFI", "networks: " + String(ssids.size()) + ", passwords: " + String(passwords.size()) + ", missing ones are empty");
+    SerialPrint("i", "WIFI", String(F("networks: ")) + String(ssids.size()) + F(", passwords: ") + String(passwords.size()) + F(", missing ones are empty"));
     passwords.resize(ssids.size());
   }
 }
@@ -333,7 +333,7 @@ void ScanAsync()
     WiFi.scanNetworks(true, false);
   }
 }
-#else //WIFI_ASYNC
+#elif !defined(WIFI_BACKGROUND) // подключение с ожиданием
 
 // Сеть и пароль последнего удачного подключения с момента включения платы. Если роутер отказал с ними же,
 // дело не в пароле: так бывает, пока роутер перезагружается или при слабом сигнале
@@ -541,6 +541,7 @@ void routerConnect()
   SerialPrint("i", F("WIFI"), F("Network Init"));
 }
 #endif
+#ifndef WIFI_BACKGROUND
 bool startAPMode()
 {
 #ifdef WIFI_ASYNC
@@ -600,8 +601,9 @@ bool startAPMode()
   }
   return true;
 }
+#endif // WIFI_BACKGROUND
 
-#ifndef WIFI_ASYNC
+#if !defined(WIFI_ASYNC) && !defined(WIFI_BACKGROUND)
 boolean RouterFind(std::vector<String> jArray)
 {
   bool res = false;

@@ -110,12 +110,20 @@ void IoTItem::sendSubWidgetsValues(String& id, String& json) {
 
 // когда событие случилось
 void IoTItem::regEvent(const String& value, const String& consoleInfo, bool error, bool genEvent) {
-        if (_needSave) {
+    if (!error) _valueAt = millis();
+    if (_needSave) {
         jsonWriteStr_(valuesFlashJson, _id, value);
         needSaveValues = true;
     }
-    publishStatusMqtt(_id, value);
-    publishStatusWs(_id, value);
+    // Неизменившееся значение по сети не повторяем, только изредка напоминаем. Сценарии получают событие всегда
+    uint32_t hash = hashFNV1a(value);
+    unsigned long now = millis();
+    if (!_sentAt || hash != _sentHash || now - _sentAt >= STATUS_RESEND_INTERVAL_MS) {
+        _sentHash = hash;
+        _sentAt = now ? now : 1;
+        publishStatusMqtt(_id, value);
+        publishStatusWs(_id, value);
+    }
     // SerialPrint("i", "Sensor", consoleInfo + " '" + _id + "' data: " + value + "'");
 
     if (genEvent) {
@@ -128,7 +136,7 @@ void IoTItem::regEvent(const String& value, const String& consoleInfo, bool erro
             jsonWriteStr_(json, "val", value);
             jsonWriteInt_(json, "int", _interval / 1000);
             publishEvent(_id, json);
-            SerialPrint("i", F("<=MQTT"), "Broadcast event: " + json);
+            SerialPrint("i", F("<=MQTT"), String(F("Broadcast event: ")) + json);
         }
     }
 }
@@ -150,12 +158,18 @@ String IoTItem::getRoundValue() {
     }
 }
 
+// как map() из Arduino, но без отбрасывания дробной части
+static float mapFloat(float x, float inMin, float inMax, float outMin, float outMax) {
+    return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+}
+
 void IoTItem::regEvent(float regvalue, const String& consoleInfo, bool error, bool genEvent) {
-        value.valD = regvalue;
+    value.valD = regvalue;
+    value.isDecimal = true;  // раньше здесь могла быть строка, и число не стало бы видно
 
     if (_multiply) value.valD = value.valD * _multiply;
     if (_plus) value.valD = value.valD + _plus;
-    if (_map1 != _map2) value.valD = map(value.valD, _map1, _map2, _map3, _map4);
+    if (_map1 != _map2) value.valD = mapFloat(value.valD, _map1, _map2, _map3, _map4);
 
     regEvent(getRoundValue(), consoleInfo, error, genEvent);
 }
@@ -189,7 +203,7 @@ void IoTItem::checkIntFromNet() {
         // если время жизни истекло, то удаляем элемент чуть позже на следующем такте loop
         // если это было уведомление не об ошибке или начале работы, то сообщаем, что сетевое событие давно не приходило
         if (_intFromNet == 0 && _id.indexOf("onError") == -1 && _id.indexOf("onStart") == -1 && _id.indexOf("onInit") == -1 && _id.indexOf("onWifi") == -1) {
-            SerialPrint("E", _id, "The new data did not come from the network. The level of trust is low.", _id);
+            SerialPrint("E", _id, F("The new data did not come from the network. The level of trust is low."), _id);
         }
         _intFromNet--;
     }

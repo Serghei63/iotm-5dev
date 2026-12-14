@@ -58,7 +58,9 @@ static IoTFifo<uint32_t, EVENT_FIFO_SIZE> eventFifo;
 static void executeOrder(uint32_t idHash, const String& value) {
     IoTItem* item = findIoTItem(idHash);
     if (item) {
-        SerialPrint("i", F("ORDER"), "order found " + item->getID() + " " + value);
+        SerialPrint("i", F("ORDER"), String(F("order found ")) + item->getID() + " " + value);
+        // интерфейс уже показывает новое значение: если элемент его не примет, прежнее нужно отправить заново
+        item->forgetSentStatus();
         item->setValue(value);
     }
 }
@@ -69,12 +71,23 @@ static void executeOrder(uint32_t idHash, const String& value) {
 // 3.в модулях, получающих команды извне (Telegram, Nextion, Uart и т.п.)
 void generateOrder(const String& id, const String& value) {
     if (id == "") return;
+    // Так выглядит очищенное поле числа. Если принять его за значение, уставка станет словом, и сравнения с ней
+    // перестанут работать. Возвращаем на экран прежнее значение
+    if (value == "null" || value == "undefined" || value == "NaN") {
+        SerialPrint("E", F("ORDER"), String(F("empty value ignored: ")) + id);
+        IoTItem* item = findIoTItem(id);
+        if (item) {
+            publishStatusMqtt(id, item->getValue());
+            publishStatusWs(id, item->getValue());
+        }
+        return;
+    }
     IoTOrder order;
     order.idHash = hashFNV1a(id);
     order.value = value;
     if (!orderFifo.push(order)) {
         // очередь переполнена - не теряем команду, выполняем сразу
-        SerialPrint("E", F("ORDER"), "order queue full, execute now " + id);
+        SerialPrint("E", F("ORDER"), String(F("order queue full, execute now ")) + id);
         executeOrder(order.idHash, value);
     }
 }
@@ -99,7 +112,7 @@ void generateEvent(uint32_t idHash, const String& value) {
     if (idHash == FNV1A_EMPTY_HASH) return;
     if (!eventFifo.push(idHash)) {
         IoTItem* item = findIoTItem(idHash);
-        SerialPrint("E", F("EVENT"), "event queue full, event lost " + (item ? item->getID() : String(idHash)));
+        SerialPrint("E", F("EVENT"), String(F("event queue full, event lost ")) + (item ? item->getID() : String(idHash)));
     }
 }
 

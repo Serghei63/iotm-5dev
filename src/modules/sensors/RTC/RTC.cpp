@@ -40,7 +40,7 @@ class RTC : public IoTItem {
     }
 
     unsigned long getRtcUnixTime() {
-        return _watch->gettimeUnix() - jsonReadInt(settingsFlashJson, F("timezone")) * 60 * 60;
+        return _watch->gettimeUnix() - sysConfig.timezone * 60 * 60;
     }
 
     void onModuleOrder(String &key, String &value) {
@@ -50,7 +50,7 @@ class RTC : public IoTItem {
             _watch->settimeUnix(ut);
             SerialPrint("i", F("RTC"), "Устанавливаем время: " + value);
         } else if (key == "setSysTime") {
-            _watch->settimeUnix(unixTime + jsonReadInt(settingsFlashJson, F("timezone")) * 60 * 60);
+            _watch->settimeUnix(unixTime + sysConfig.timezone * 60 * 60);
             SerialPrint("i", F("RTC"), F("Запоминаем системное время"));
         }
     }

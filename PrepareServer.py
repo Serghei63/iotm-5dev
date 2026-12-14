@@ -35,3 +35,4 @@ if copyFileIfExist("firmware.bin", deviceName) and copyFileIfExist("littlefs.bin
     with open("iotm/ver.json", "w", encoding='utf-8') as write_file:
         json.dump(versionsJson, write_file, ensure_ascii=False, indent=4, sort_keys=False)    
     print(f"\x1b[1;31;42m Сервер для обновления 'по воздуху' для " + deviceName + " подготовлен. Не забудьте установить расширение Live Server, запустить его и прописать в ESP IP вашего компьютера. Подробнее смотрите в WIKI: https://iotmanager.org/wiki.\x1b[0m")
+    print("Для устройств с прошивкой 4xx и исходной 500 используйте UpdateDevices.bat: обновляясь с этого сервера, они могут потерять настройки.")

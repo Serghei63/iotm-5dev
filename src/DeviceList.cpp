@@ -16,15 +16,15 @@ const String getThisDevice() {
 }
 
 void addThisDeviceToList() {
-    if (jsonReadInt(settingsFlashJson, F("udps")) != 0) {
+    if (sysConfig.udps != 0) {
         // если включен автопоиск то записываем это устройство в оперативную память
         devListHeapJson = getThisDevice();
     } else {
         // если выключен автопоиск то записываем это устройство в флешь память
         // если файла не было никогда
-        String list = readFile("/devlist.json", 2048);
+        String list = readFile(F("/devlist.json"), 2048);
         if (list == "failed") {
-            writeFile("/devlist.json", getThisDevice());
+            writeFile(F("/devlist.json"), getThisDevice());
         } else {
             // если файл был то перепишем в нем первое устройство - to do
         }
@@ -36,60 +36,48 @@ void addThisDeviceToList() {
 #ifdef UDP_ENABLED
 AsyncUDP asyncUdp;
 
+#define UDP_PACKET_MAX 600
+#define UDP_LIST_MAX 3500  // больше список не растим
+static volatile bool udpPacketReady = false;
+static char* udpPacket = nullptr;
+
+// Сведения об устройстве, которое прислало о себе пакет, попадают в список
+void udpLoop() {
+    if (!udpPacketReady) return;
+    String data = udpPacket;
+    free(udpPacket);
+    udpPacket = nullptr;
+    udpPacketReady = false;
+    if (sysConfig.udps == 0) {
+        devListHeapJson = "";
+        return;
+    }
+    data.replace("[", "");
+    data.replace("]", "");
+    String remoteWorkgroup;
+    if (!jsonRead(data, F("wg"), remoteWorkgroup)) {  // проверяем, что это json, и заодно узнаём рабочую группу
+        SerialPrint("E", F("UDP"), F("Udp packet invalid"));
+        return;
+    }
+    if (remoteWorkgroup == jsonReadStr(settingsFlashJson, F("wg"))) jsonMergeArrays(devListHeapJson, data);
+}
+
 void udpListningInit() {
 #if defined(LIBRETINY)
     if (asyncUdp.listenMulticast(IPAddress(239, 255, 255, 255), 4210 , WiFi.localIP() ))  {
 #else
     if (asyncUdp.listenMulticast(IPAddress(239, 255, 255, 255), 4210))  {
 #endif
+        // Здесь пакет только запоминаем. Этот код вызывает сама система, в том числе посреди ожидания в другом месте
+        // программы, и разбирать json в нём нельзя: он читал бы и менял строки, с которыми та в этот момент работает
         asyncUdp.onPacket([](AsyncUDPPacket packet) {
-            // если был включен автоматический поиск устройств то начнем запись в оперативную память
-            if (jsonReadInt(settingsFlashJson, F("udps")) != 0) {
-                // Serial.print("UDP Packet Type: ");
-                // Serial.println(packet.isBroadcast() ? "Broadcast" : packet.isMulticast() ? "Multicast" : "Unicast");
-                // Serial.print("From: ");
-                // Serial.print(packet.remoteIP());
-                // Serial.print(":");
-                // Serial.println(packet.remotePort());
-                // Serial.print("To: ");
-                // Serial.print(packet.localIP());
-                // Serial.print(":");
-                // Serial.println(packet.localPort());
-                // Serial.print(", Length: ");
-                // Serial.print(packet.length());
-                // Serial.print(", Data: ");
-                // Serial.write(packet.data(), packet.length());
-                // String data = {packet.data(), packet.length()}; // для ESP32 подходит как замена uint8tToString, но 8266 не переваривает
-
-                String data = uint8tToString(packet.data(), packet.length());
-                String remoteWorkgroup = "";
-                data.replace("[", "");
-                data.replace("]", "");
-                if (jsonRead(data, F("wg"), remoteWorkgroup)) {  // проверяем чтоб полученный формат был Json и заодно вытягиваем имя группы
-                    String loacalWorkgroup = "";
-                    jsonRead(settingsFlashJson, F("wg"), loacalWorkgroup);
-                    if (remoteWorkgroup == loacalWorkgroup) {
-#if defined(LIBRETINY)
-                        SerialPrint("i", F("UDP"), "IP: " + ipToString(packet.remoteIP()) + ":" + String(packet.remotePort()) + " localIP:"+String(packet.localIP()));
-#else
-                        SerialPrint("i", F("UDP"), "IP: " + packet.remoteIP().toString() + ":" + String(packet.remotePort()));
-#endif
-                       jsonMergeArrays(devListHeapJson, data);
-                        // эксперементальный вариант отправки нового списка сразу по приходу
-                        // sendStringToWs("devlis", devListHeapJson, -1);
-                    }
-                } else {
-                    SerialPrint("E", F("UDP"), F("Udp packet invalid"));
-                }
-
-                // reply to the client
-                // String ip = WiFi.localIP().toString();
-                // asyncUdp.broadcastTo(ip.c_str(), packet.remotePort());
-                // packet.printf(ip.c_str(), packet.length());
-
-            } else {
-                devListHeapJson = "";
-            }
+            if (udpPacketReady || packet.length() > UDP_PACKET_MAX) return;  // прошлый ещё не разобран, устройство повторит
+            char* data = (char*)malloc(packet.length() + 1);
+            if (!data) return;
+            memcpy(data, packet.data(), packet.length());
+            data[packet.length()] = 0;
+            udpPacket = data;
+            udpPacketReady = true;
         });
     }
 
@@ -112,60 +100,61 @@ void udpBroadcastInit() {
     SerialPrint("i", F("UDP"), F("Udp broadcast inited"));
 }
 
+// Чтение строки по частям: deserializeJson() останавливается сразу после объекта, и мы узнаём, где он закончился
+struct TextReader {
+    const char* text;
+    size_t pos;
+    int read() {
+        char c = text[pos];
+        if (!c) return -1;
+        pos++;
+        return (uint8_t)c;
+    }
+    size_t readBytes(char* buffer, size_t length) {
+        size_t n = 0;
+        int c;
+        while (n < length && (c = read()) >= 0) buffer[n++] = c;
+        return n;
+    }
+};
+
+// Добавить в список устройство или заменить в нём сведения о нём. Устройство узнаём по id: адрес роутер может поменять.
+// При любой ошибке остаётся прежний список
 void jsonMergeArrays(String& existJson, String& incJson) {
-    DynamicJsonDocument incJsonDoc(4096);
-    DeserializationError incJsonError = deserializeJson(incJsonDoc, incJson);
-    // if (incJsonError) {  // upd: devlist заведомо верный, зачем проверять еще раз?
-    //     SerialPrint("E", F("UDP"), "Invailed json in incomming udp packet " + String(incJsonError.f_str()));
-    //     jsonErrorDetected();
-    //     return;
-    // }
+    String id = jsonReadStr(incJson, F("id"));
+    String ip = jsonReadStr(incJson, F("ip"));
+    if (id == "" || id == "null") return;
 
-    DynamicJsonDocument existJsonDoc(4096);
-    DeserializationError existJsonError = deserializeJson(existJsonDoc, existJson);
-    // if (existJsonError) {    // upd: полученный json уже проверен на целостность
-    //     SerialPrint("E", F("UDP"), "Invailed json in existing udp dev list " + String(incJsonError.f_str()));
-    //     jsonErrorDetected();
-    //     return;
-    // }
-    JsonArray existJsonArr = existJsonDoc.as<JsonArray>();
+    StaticJsonDocument<48> filter;
+    filter["id"] = true;
+    filter["ip"] = true;
 
-    // incJson.replace("[", "");    // upd: уже исключены символы ранее при получении пакета
-    // incJson.replace("]", "");
-    String incIP = jsonReadStr(incJson, "ip");
-    String outArr = "[";
-    bool ipExistInList = false;
-    int i = 0;
-    for (JsonVariant value : existJsonArr) {
-        String locIP = value["ip"].as<String>();
-        if (locIP == incIP) {
-            if (i == 0) {
-                outArr += incJson;
-            } else {
-                outArr += ("," + incJson);
-            }
-            ipExistInList = true;
-        } else {
-            if (i == 0) {
-                outArr += value.as<String>();
-            } else {
-                outArr += ("," + value.as<String>());
-            }
+    String list;
+    if (!list.reserve(existJson.length() + incJson.length() + 3)) return;
+    list = "[";
+    bool found = false;
+    TextReader reader = {existJson.c_str(), 0};
+    while (reader.text[reader.pos]) {
+        if (reader.text[reader.pos] != '{') {
+            reader.pos++;
+            continue;
         }
-        i++;
+        size_t start = reader.pos;
+        StaticJsonDocument<256> doc;
+        if (deserializeJson(doc, reader, DeserializationOption::Filter(filter))) return;
+        bool same = doc["id"] == id || doc["ip"] == ip;
+        if (same && found) continue;  // раньше одно устройство могло попасть в список дважды
+        if (list.length() > 1) list += ',';
+        if (same) list += incJson;
+        else list += existJson.substring(start, reader.pos);
+        found = found || same;
     }
-    if (!ipExistInList) {
-        outArr += "," + incJson;
+    if (!found) {
+        if (list.length() + incJson.length() > UDP_LIST_MAX) return;
+        if (list.length() > 1) list += ',';
+        list += incJson;
     }
-    outArr = outArr + "]";
-    existJson = outArr;
-}
-
-String uint8tToString(uint8_t* data, size_t len) {
-    String ret;
-    while (len--) {
-        ret += (char)*data++;
-    }
-    return ret;
+    list += ']';
+    existJson = std::move(list);
 }
 #endif

@@ -15,6 +15,5 @@ extern const String getThisDevice();
 extern void addThisDeviceToList();
 extern void udpListningInit();
 extern void  udpBroadcastInit();
-extern String uint8tToString(uint8_t* data, size_t len);
-extern void udpPacketParse(String& data);
+extern void udpLoop();
 extern void jsonMergeArrays(String& existJson, String& incJson);

@@ -141,7 +141,7 @@ public:
             {
                 jsonWriteStr(json_h, topic, data);
             }
-            mqtt.publish(path_h.c_str(), json_h.c_str(), false);
+            publish(path_h, json_h);
         }
     }
 

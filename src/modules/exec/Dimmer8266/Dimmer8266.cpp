@@ -122,13 +122,13 @@ class Dimmer8266 : public IoTItem {
         uint32_t c = g_zcCount;
         uint32_t cnt = c - _lastCount;
         _lastCount = c;
-        SerialPrint("i", "Dimmer8266", "ZC импульсов: " + String(cnt) + ", полупериод, мкс: " + String(g_halfUs));
+        SerialPrint("i", F("Dimmer8266"), String(F("ZC импульсов: ")) + String(cnt) + F(", полупериод, мкс: ") + String(g_halfUs));
     }
 
     void setValue(const IoTValue& Value, bool genEvent = true) {
         value = Value;
         applyPower(value.valD);
-        regEvent(value.valD, "Dimmer8266", false, genEvent);
+        regEvent(value.valD, F("Dimmer8266"), false, genEvent);
     }
 
     ~Dimmer8266() {

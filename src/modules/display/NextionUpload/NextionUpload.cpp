@@ -120,7 +120,7 @@ public:
         bool result;
         ESPNexUpload nextion(115200, _NEXT_RX, _NEXT_TX);
         nextion.setUpdateProgressCallback([]()
-                                          { SerialPrint("I", F("NextionUpdate"), "...   "); });
+                                          { longWork(); SerialPrint("I", F("NextionUpdate"), "...   "); });
 
         result = nextion.prepareUpload(contentLength);
         if (!result)

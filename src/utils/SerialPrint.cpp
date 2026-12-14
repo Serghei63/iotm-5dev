@@ -2,6 +2,11 @@
 #include "utils/SerialPrint.h"
 
 void SerialPrint(const String& errorLevel, const String& module, const String& msg, const String& itemId) {
+    const bool toSerial = sysConfig.serialLog == 0 || (sysConfig.serialLog == 1 && errorLevel.startsWith("E"));
+    const bool toWs = sysConfig.log != 0 && getNumWSClients();
+    const bool toScenario = errorLevel == "E" && itemId != "";
+    if (!toSerial && !toWs && !toScenario) return;
+
     String tosend = prettyMillis(millis());
     tosend += " [";
     tosend += errorLevel;
@@ -9,22 +14,13 @@ void SerialPrint(const String& errorLevel, const String& module, const String& m
     tosend += module;
     tosend += "] ";
     tosend += msg;
-    Serial.println(tosend);
+    if (toSerial) Serial.println(tosend);
 
-    // if (isNetworkActive()) { // все проверки происходят в sendStringToWs()
-    // e = false обязательно: иначе ошибка чтения json снова вызовет SerialPrint и рекурсия переполнит стек
-    if (jsonReadInt(settingsFlashJson, F("log"), false) != 0) {
-        sendStringToWs(F("corelg"), tosend, -1);
-    }
-    // }
+    if (toWs) sendStringToWs(F("corelg"), tosend, -1);
 
-    if (errorLevel == "E") {
+    // создаем событие об ошибке для возможной реакции в сценарии
+    if (toScenario) {
         cleanString(tosend);
-        // создаем событие об ошибке для возможной реакции в сценарии
-        if (itemId != "") {
-            createItemFromNet(itemId + F("_onError"), tosend, 1);
-        } else {
-            // createItemFromNet("onError", tosend, -4);
-        }
+        createItemFromNet(itemId + F("_onError"), tosend, 1);
     }
 }

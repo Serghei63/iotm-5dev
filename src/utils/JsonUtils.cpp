@@ -6,6 +6,18 @@ String jsonReadStrDoc(DynamicJsonDocument &doc, String name) { return doc[name].
 
 void jsonWriteStrDoc(DynamicJsonDocument &doc, String name, String value) { doc[name] = value; }
 
+// Сколько памяти займёт разобранный json: по 16 байт на каждое значение и копии всех строк. Считаем с запасом,
+// по числу двоеточий, запятых и открывающих скобок. Настройки и ошибки занимают меньше половины JSON_BUFFER_SIZE,
+// и выделять каждый раз весь буфер незачем
+static size_t jsonDocSize(const String &json, size_t extra) {
+    size_t slots = 2;
+    for (const char *c = json.c_str(); *c; c++) {
+        if (*c == ':' || *c == ',' || *c == '[' || *c == '{') slots++;
+    }
+    size_t size = slots * JSON_OBJECT_SIZE(1) + json.length() + extra + 32;
+    return size < JSON_BUFFER_SIZE ? size : JSON_BUFFER_SIZE;
+}
+
 // new==============================================================================
 // Чтение одного ключа без выделения памяти в куче: в маленький документ на стеке попадает только нужный ключ,
 // остальные пропускаются фильтром. Возвращает false, если ключ со значением в него не поместился
@@ -27,7 +39,7 @@ static bool __attribute__((noinline)) jsonWithKeyOnStack(const String &json, con
 template <typename TReader>
 static void jsonWithKey(const String &json, const String &key, TReader reader) {
     if (jsonWithKeyOnStack(json, key, reader)) return;
-    DynamicJsonDocument doc(JSON_BUFFER_SIZE);
+    DynamicJsonDocument doc(jsonDocSize(json, 0));
     DeserializationError error = deserializeJson(doc, json);
     reader(doc, error);
 }
@@ -45,7 +57,7 @@ static bool jsonReadValue(const String &json, const String &key, T &value, bool 
             if (e) jsonReadError(error);
         } else if (!doc.containsKey(key)) {
             if (e) {
-                SerialPrint("E", F("jsonRead"), key + " missing in " + json);
+                SerialPrint("E", F("jsonRead"), key + F(" missing in ") + json);
                 jsonErrorDetected();
             }
         } else {
@@ -72,8 +84,15 @@ bool jsonRead(const String &json, String key, bool &value, bool e) {
 }
 
 bool jsonReadArray(const String &json, String key, std::vector<String> &jArray, bool e) {
-    DynamicJsonDocument doc(JSON_BUFFER_SIZE);
-    DeserializationError error = deserializeJson(doc, json);
+    // в документ попадает только нужный ключ
+    StaticJsonDocument<64> filter;
+    filter[key] = true;
+    DynamicJsonDocument doc(512);
+    DeserializationError error = deserializeJson(doc, json, DeserializationOption::Filter(filter));
+    if (error == DeserializationError::NoMemory || filter.overflowed()) {
+        doc = DynamicJsonDocument(jsonDocSize(json, 0));
+        error = deserializeJson(doc, json);
+    }
     if (error) {
         if (e) {
             SerialPrint("E", F("jsonReadArray"), error.f_str());
@@ -82,7 +101,7 @@ bool jsonReadArray(const String &json, String key, std::vector<String> &jArray, 
         return false;
     } else if (!doc.containsKey(key)) {
         if (e) {
-            SerialPrint("E", F("jsonReadArray"), key + " missing in " + json);
+            SerialPrint("E", F("jsonReadArray"), key + F(" missing in ") + json);
             jsonErrorDetected();
         }
         return false;
@@ -104,6 +123,7 @@ bool jsonReadArray(const String &json, String key, std::vector<String> &jArray, 
 static bool jsonStore(String &json, const DynamicJsonDocument &doc) {
     size_t len = measureJson(doc);
     String out;
+    heapStat();
     if (!doc.overflowed() && out.reserve(len)) {
         serializeJson(doc, out);
         if (out.length() == len) {
@@ -115,10 +135,14 @@ static bool jsonStore(String &json, const DynamicJsonDocument &doc) {
     return false;
 }
 
+static size_t jsonTextLength(const String &value) { return value.length(); }
+template <typename T>
+static size_t jsonTextLength(const T &value) { return 0; }
+
 // Общая реализация записи значения по ключу
 template <typename T>
 static bool jsonSetValue(String &json, const String &key, const T &value, bool e) {
-    DynamicJsonDocument doc(JSON_BUFFER_SIZE);
+    DynamicJsonDocument doc(jsonDocSize(json, key.length() + jsonTextLength(value)));
     // const - чтобы документ хранил копии строк, а не ссылки на json
     DeserializationError error = deserializeJson(doc, (const String &)json);
     if (error) {
@@ -129,8 +153,18 @@ static bool jsonSetValue(String &json, const String &key, const T &value, bool e
         // документ разобран не полностью, записывать его поверх исходного нельзя
         if (error == DeserializationError::NoMemory) return false;
     }
+    // Если файла нет, вместо json приходит слово failed. Оно разбирается как false, и ключ молча пропал бы
+    if (doc.is<bool>()) doc.clear();
     doc[key] = value;
     return jsonStore(json, doc) && !error;
+}
+
+bool jsonUpdate(String &json, const std::function<void(JsonDocument &doc)> &fill) {
+    DynamicJsonDocument doc(jsonDocSize(json, 1536));  // с запасом на новые ключи
+    DeserializationError error = deserializeJson(doc, (const String &)json);
+    if (error == DeserializationError::NoMemory) return false;
+    fill(doc);
+    return jsonStore(json, doc);
 }
 
 bool jsonWriteStr_(String &json, const String &key, const String &value, bool e) {
@@ -160,14 +194,14 @@ void writeUint8tValueToJsonString(uint8_t *payload, size_t length, size_t header
 
 bool jsonMergeObjects(String &json1, String &json2, bool e) {
     bool ret = true;
-    DynamicJsonDocument doc1(JSON_BUFFER_SIZE);
-    DeserializationError error1 = deserializeJson(doc1, json1);
-    DynamicJsonDocument doc2(JSON_BUFFER_SIZE);
-    DeserializationError error2 = deserializeJson(doc2, json2);
+    DynamicJsonDocument doc2(jsonDocSize(json2, 0));
+    DeserializationError error2 = deserializeJson(doc2, (const String &)json2);
+    DynamicJsonDocument doc1(jsonDocSize(json1, doc2.memoryUsage()));
+    DeserializationError error1 = deserializeJson(doc1, (const String &)json1);
     jsonMergeDocs(doc1.as<JsonObject>(), doc2.as<JsonObject>());
     if (error1 || error2) {
         if (e) {
-            SerialPrint("E", F("json"), "jsonMergeObjects error");
+            SerialPrint("E", F("json"), F("jsonMergeObjects error"));
             jsonErrorDetected();
         }
         ret = false;

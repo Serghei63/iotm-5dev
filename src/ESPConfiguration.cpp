@@ -27,7 +27,7 @@ void configure(String path) {
             IoTItem* myIoTItem;
             String subtype;
             if (!jsonRead(jsonArrayElement, F("subtype"), subtype)) {  //если нет такого ключа в представленном json или он не валидный
-                SerialPrint(F("E"), F("Config"), "json error " + subtype);
+                SerialPrint(F("E"), F("Config"), String(F("json error ")) + subtype);
                 continue;
             } else {
                 //(IoTItem*) - getAPI вернула ссылку, что бы ее привести к классу IoTItem используем
@@ -56,7 +56,7 @@ void configure(String path) {
         }
     }
     file.close();
-    SerialPrint("i", "Config", "Configured");
+    SerialPrint("i", "Config", F("Configured"));
 /*      
 #ifdef ESP32
   if(HOMEdDiscovery)
@@ -80,7 +80,7 @@ void configure(String path) {
 }
 
 void clearConfigure() {
-    Serial.printf("Start clearing config\n");
+    Serial.printf_P(PSTR("Start clearing config\n"));
 #ifdef mod_RtcDriver
     rtcItem = nullptr;
 #endif
@@ -88,7 +88,7 @@ void clearConfigure() {
     tlgrmItem = nullptr;
     IoTgpio.clearDrivers();
     for (std::list<IoTItem*>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
-        Serial.printf("Start delete iotitem %s \n", (*it)->getID().c_str());
+        Serial.printf_P(PSTR("Start delete iotitem %s \n"), (*it)->getID().c_str());
         if (*it) delete *it;
     }
     IoTItems.clear();

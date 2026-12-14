@@ -37,7 +37,7 @@ public:
         if (points > 300)
         {
             points = 300;
-            SerialPrint("E", F("Loging"), "'" + id + "' user set more points than allowed, value reset to 300");
+            SerialPrint("E", F("Loging"), "'" + id + F("' user set more points than allowed, value reset to 300"));
         }
         long interval;
         jsonRead(parameters, F("int"), interval); // в минутах
@@ -50,9 +50,9 @@ public:
         daysShow = daysShow * 86400;
 
         // создадим экземпляр класса даты
-        dateIoTItem = (IoTItem *)getAPI_Date("{\"id\": \"" + id + "-date\",\"int\":\"20\",\"subtype\":\"date\"}");
+        dateIoTItem = (IoTItem *)getAPI_Date("{\"id\": \"" + id + F("-date\",\"int\":\"20\",\"subtype\":\"date\"}"));
         IoTItems.push_back(dateIoTItem);
-        SerialPrint("I", F("Loging"), "created date instance " + id);
+        SerialPrint("I", F("Loging"), String(F("created date instance ")) + id);
     }
 
     void doByInterval()
@@ -60,7 +60,7 @@ public:
         // если объект логгирования не был создан
         if (!isItemExist(logid))
         {
-            SerialPrint("E", F("Loging"), "'" + id + "' loging object not exist, return");
+            SerialPrint("E", F("Loging"), "'" + id + F("' loging object not exist, return"));
             return;
         }
 
@@ -68,14 +68,14 @@ public:
         // если значение логгирования пустое
         if (value == "")
         {
-            SerialPrint("E", F("Loging"), "'" + id + "' loging value is empty, return");
+            SerialPrint("E", F("Loging"), "'" + id + F("' loging value is empty, return"));
             return;
         }
 
         // если время не было получено из интернета
         if (!isTimeSynch)
         {
-            SerialPrint("E", F("Loging"), "'" + id + "' Сant loging - time not synchronized, return");
+            SerialPrint("E", F("Loging"), "'" + id + F("' Сant loging - time not synchronized, return"));
             return;
         }
         if (hasDayChanged())
@@ -94,7 +94,7 @@ public:
         // если данные о файле отсутствуют, создадим новый
         if (filePath == "failed" || filePath == "")
         {
-            SerialPrint("E", F("Loging"), "'" + id + "' file path not found, start create new file");
+            SerialPrint("E", F("Loging"), "'" + id + F("' file path not found, start create new file"));
             createNewFileWithData(logData);
             return;
         }
@@ -103,7 +103,7 @@ public:
             // если файл все же есть но был создан не сегодня, то создаем сегодняшний
             if (getTodayDateDotFormated() != getDateDotFormatedFromUnix(getFileUnixLocalTime(filePath)))
             {
-                SerialPrint("E", F("Loging"), "'" + id + "' file too old, start create new file");
+                SerialPrint("E", F("Loging"), "'" + id + F("' file too old, start create new file"));
                 createNewFileWithData(logData);
                 return;
             }
@@ -135,13 +135,13 @@ public:
         // если значение логгирования пустое
         if (value == "")
         {
-            SerialPrint("E", F("LogingEvent"), "'" + id + "' loging value is empty, return");
+            SerialPrint("E", F("LogingEvent"), "'" + id + F("' loging value is empty, return"));
             return;
         }
         // если время не было получено из интернета
         if (!isTimeSynch)
         {
-            SerialPrint("E", F("LogingEvent"), "'" + id + "' Сant loging - time not synchronized, return");
+            SerialPrint("E", F("LogingEvent"), "'" + id + F("' Сant loging - time not synchronized, return"));
             return;
         }
         if (hasDayChanged())
@@ -157,7 +157,7 @@ public:
         // если данные о файле отсутствуют, создадим новый
         if (filePath == "failed" || filePath == "")
         {
-            SerialPrint("E", F("LogingEvent"), "'" + id + "' file path not found, start create new file");
+            SerialPrint("E", F("LogingEvent"), "'" + id + F("' file path not found, start create new file"));
             createNewFileWithData(logData);
             return;
         }
@@ -166,7 +166,7 @@ public:
             // если файл все же есть но был создан не сегодня, то создаем сегодняшний
             if (getTodayDateDotFormated() != getDateDotFormatedFromUnix(getFileUnixLocalTime(filePath)))
             {
-                SerialPrint("E", F("LogingEvent"), "'" + id + "' file too old, start create new file");
+                SerialPrint("E", F("LogingEvent"), "'" + id + F("' file too old, start create new file"));
                 createNewFileWithData(logData);
                 return;
             }
@@ -198,26 +198,26 @@ public:
         // создадим пустой файл
         if (writeEmptyFile(path) != "success")
         {
-            SerialPrint("E", F("Loging"), "'" + id + "' file writing error, return");
+            SerialPrint("E", F("Loging"), "'" + id + F("' file writing error, return"));
             return;
         }
 
         // запишем в него данные
         if (addFile(path, logData) != "success")
         {
-            SerialPrint("E", F("Loging"), "'" + id + "' data writing error, return");
+            SerialPrint("E", F("Loging"), "'" + id + F("' data writing error, return"));
             return;
         }
         // запишем путь к нему в базу данных
         if (saveDataDB(id, path) != "success")
         {
-            SerialPrint("E", F("Loging"), "'" + id + "' db file writing error, return");
+            SerialPrint("E", F("Loging"), "'" + id + F("' db file writing error, return"));
             return;
         }
 #ifdef LIBRETINY
         SerialPrint("i", F("Loging"), "'" + id + "' file created http://" + ipToString(WiFi.localIP()) + path);
 #else        
-        SerialPrint("i", F("Loging"), "'" + id + "' file created http://" + WiFi.localIP().toString() + path);
+        SerialPrint("i", F("Loging"), "'" + id + F("' file created http://") + WiFi.localIP().toString() + path);
 #endif       
     }
 
@@ -226,13 +226,13 @@ public:
         logData = logData + ",";
         if (addFile(path, logData) != "success")
         {
-            SerialPrint("i", F("Loging"), "'" + id + "' file writing error, return");
+            SerialPrint("i", F("Loging"), "'" + id + F("' file writing error, return"));
             return;
         };
 #ifdef LIBRETINY
         SerialPrint("i", F("Loging"), "'" + id + "' loging in file http://" + ipToString(WiFi.localIP()) + path);
 #else   
-        SerialPrint("i", F("Loging"), "'" + id + "' loging in file http://" + WiFi.localIP().toString() + path);
+        SerialPrint("i", F("Loging"), "'" + id + F("' loging in file http://") + WiFi.localIP().toString() + path);
 #endif        
     }
 
@@ -264,7 +264,7 @@ public:
         String dir = "/lg/" + id;
         filesList = getFilesList(dir);
 
-        SerialPrint("i", F("Loging"), "file list: " + filesList);
+        SerialPrint("i", F("Loging"), String(F("file list: ")) + filesList);
 
         int f = 0;
 
@@ -335,21 +335,21 @@ public:
     String getAdditionalJson()
     {
         String topic = mqttRootDevice + "/" + id;
-        String json = "{\"maxCount\":" + String(calculateMaxCount()) + ",\"topic\":\"" + topic + "\"}";
+        String json = String(F("{\"maxCount\":")) + String(calculateMaxCount()) + F(",\"topic\":\"") + topic + "\"}";
         return json;
     }
 
     void publishChartToWsSinglePoint(String value)
     {
         String topic = mqttRootDevice + "/" + id;
-        String json = "{\"maxCount\":" + String(calculateMaxCount()) + ",\"topic\":\"" + topic + "\",\"status\":[{\"x\":" + String(unixTime) + ",\"y1\":" + value + "}]}";
+        String json = String(F("{\"maxCount\":")) + String(calculateMaxCount()) + F(",\"topic\":\"") + topic + F("\",\"status\":[{\"x\":") + String(unixTime) + ",\"y1\":" + value + "}]}";
         sendStringToWs("chartb", json, -1);
     }
 
     void clearValue()
     {
         String topic = mqttRootDevice + "/" + id;
-        String json = "{\"maxCount\":0,\"topic\":\"" + topic + "\",\"status\":[]}";
+        String json = String(F("{\"maxCount\":0,\"topic\":\"")) + topic + F("\",\"status\":[]}");
         sendStringToWs("chartb", json, -1);
     }
 
@@ -362,7 +362,7 @@ public:
     void deleteLastFile()
     {
         IoTFSInfo tmp = getFSInfo();
-        SerialPrint("i", "Loging", String(tmp.freePer) + " % free flash remaining");
+        SerialPrint("i", "Loging", String(tmp.freePer) + F(" % free flash remaining"));
         if (tmp.freePer <= 10.00)
         {
             String dir = "/lg/" + id;
@@ -376,7 +376,7 @@ public:
                 if (i == 1)
                 {
                     removeFile(path);
-                    SerialPrint("!", "Loging", String(i) + ") " + path + " => oldest files been deleted");
+                    SerialPrint("!", "Loging", String(i) + ") " + path + F(" => oldest files been deleted"));
                     return;
                 }
 
@@ -402,12 +402,12 @@ public:
             if (pathTodel_ < unixTimeShort - days)
             {
                 removeFile(path);
-                SerialPrint("i", "Loging!!!!!!", String(i) + ") " + path + " => old files been clean");
+                SerialPrint("i", F("Loging!!!!!!"), String(i) + ") " + path + F(" => old files been clean"));
             }
             if (pathTodel_ < unixTimeShort - 5184000)
             {
                 removeFile(path);
-                SerialPrint("i", "Loging!!!!!!", String(i) + ") " + path + " => > 2 month files been clean");
+                SerialPrint("i", F("Loging!!!!!!"), String(i) + ") " + path + F(" => > 2 month files been clean"));
             }
 
             filesList = deleteBeforeDelimiter(filesList, ";");
@@ -516,7 +516,7 @@ public:
     void setTodayDate()
     {
         setValue(getTodayDateDotFormated());
-        SerialPrint("i", F("Loging"), "today date set " + getTodayDateDotFormated());
+        SerialPrint("i", F("Loging"), String(F("today date set ")) + getTodayDateDotFormated());
     }
 
     void doByInterval()

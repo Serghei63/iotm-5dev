@@ -1,4 +1,4 @@
-# Собирает файлы веб-интерфейса для платы. Запускать после правки dash.html, scenario.js, config.js или modinfo.json модулей:
+# Собирает файлы веб-интерфейса для платы. Запускать после правки dash.html, scenario.js, config.js, connect.js или modinfo.json модулей:
 #   python web_dash/pack.py
 import glob, gzip, io, json, os, re, zlib
 
@@ -48,6 +48,24 @@ def module_functions():
     return mods
 
 
+def module_props():
+    """названия полей и списки их значений для конфигуратора: propNames и propValues в modinfo.json"""
+    props = {}
+    for path in sorted(glob.glob(os.path.join(root, "src/modules/*/*/modinfo.json"))):
+        info = json.loads(read(path).decode("utf-8-sig"))
+        names, values = (info.get("about", {}).get(k) or {} for k in ("propNames", "propValues"))
+        for item in info.get("configItem", []):
+            fields = {}
+            for key in item:
+                if key in names:
+                    fields.setdefault(key, {})["name"] = names[key]
+                if values.get(key):
+                    fields.setdefault(key, {})["values"] = list(values[key].items())
+            if fields and item.get("subtype"):
+                props[item["subtype"]] = fields
+    return props
+
+
 def port_expanders():
     """подтипы модулей, которые дают прошивке дополнительные пины: в конфигурации они должны идти первыми"""
     subs = set()
@@ -66,11 +84,13 @@ js = read(os.path.join(root, "web_dash", "scenario.js")).decode("utf-8")
 assert js.count("{}/*MODS*/") == 1
 js = js.replace("{}/*MODS*/", json.dumps(mods, ensure_ascii=False, separators=(",", ":")))
 order = read(os.path.join(root, "web_dash", "config.js")).decode("utf-8")
-assert order.count("[]/*DRV*/") == 1
-drv = port_expanders()
-js = (js + "\n" + order.replace("[]/*DRV*/", json.dumps(drv))).encode("utf-8")
+assert order.count("[]/*DRV*/") == 1 and order.count("{}/*PROPS*/") == 1
+drv, props = port_expanders(), module_props()
+order = order.replace("[]/*DRV*/", json.dumps(drv)).replace("{}/*PROPS*/", json.dumps(props, ensure_ascii=False, separators=(",", ":")))
+js = (js + "\n" + order + "\n" + read(os.path.join(root, "web_dash", "connect.js")).decode("utf-8")).encode("utf-8")
 save_gz("build/scenario.js.gz", js)
 print("расширители портов:", ", ".join(drv))
+print("поля с названиями и списками:", ", ".join(s + "." + k for s in props for k in props[s]))
 print("модулей с функциями:", len(mods), "функций:", sum(len(m["f"]) for m in mods.values()))
 
 # папка /build кэшируется браузером на год, поэтому в адрес добавляем контрольную сумму

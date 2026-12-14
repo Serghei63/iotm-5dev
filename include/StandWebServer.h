@@ -11,6 +11,8 @@ extern void handleFileDelete();
 extern void handleFileCreate();
 extern void handleLocalOTA();
 extern void handleUpdateOTA();
+extern void handleUpdateDone();
+extern void handleUpdatePage();
 extern void handleCors();
 extern void handleLocalOTA_Handler();
 extern void handleFileList();
@@ -18,6 +20,7 @@ extern void handleFileList();
 extern void handleStatus();
 extern void handleGetEdit();
 extern void replyOK ();
+extern void replyServerError(String msg);
 extern void handleNotFound ();
 
 //#endif

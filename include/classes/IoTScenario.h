@@ -8,6 +8,7 @@ class ExprAST {
     virtual IoTValue *exec();
     virtual int setValue(IoTValue *val, bool generateEvent);  // ret 0 - установка значения не поддерживается наследником
     virtual bool hasEventIdName(uint32_t eventHash);
+    virtual bool isShared() { return false; }  // узел используется в нескольких местах дерева, удаляет его сам сценарий
 };
 
 // Сценарий разбирается в дерево AST один раз при загрузке (loadScenario) и хранится в памяти.
@@ -39,12 +40,29 @@ class IoTScenario {
     std::vector<uint32_t> _condHashes;  // накопитель хэшей идентификаторов, встречающихся в условиях текущего if верхнего уровня
     int _ifDepth = 0;                   // глубина вложенности разбираемых if
     bool _parseError = false;
+    String _errorText;
+    int _depth = 0;  // глубина вложенности разбираемого выражения
+    bool tooDeep();
+    void reportError();
+
+    struct Leaf {
+        uint32_t key;
+        ExprAST *node;
+    };
+    std::vector<Leaf> _leaves;  // общие узлы: переменные и числа
+    ExprAST *addLeaf(uint32_t key, ExprAST *(*create)(uint32_t key, const String &text), const String &text);
+    ExprAST *addVariable(uint32_t nameHash);
+    ExprAST *addNumber(const String &text);
 
     /// GetTokPrecedence - Возвращает приоритет текущего бинарного оператора.
     int GetTokPrecedence();
 
     /// Error* - Это небольшие вспомогательные функции для обработки ошибок.
     ExprAST *Error(const String &Str);
+    ExprAST *Error(const __FlashStringHelper *text);
+    ExprAST *unexpectedToken();
+    void addCondHash();
+    ExprAST *negative(ExprAST *operand);
 
     /// identifierexpr
     ///   ::= identifier
@@ -72,6 +90,7 @@ class IoTScenario {
     ///   ::= identifierexpr | numberexpr | parenexpr | bracketsexpr | quotesexpr | ifexpr
     ///   ::= '-' primary | '!' primary
     ExprAST *ParsePrimary(bool callFromCondition);
+    ExprAST *ParsePrimaryToken(bool callFromCondition);
 
     /// binoprhs
     ///   ::= ('+' primary)*
@@ -89,9 +108,8 @@ class IoTScenario {
     int _execDepth = 0;           // защита от перезагрузки сценария во время его выполнения
     String _pendingFileName = ""; // отложенная загрузка, если loadScenario вызван во время exec
 
-    void clear();
-
    public:
+    void clear();  // освободить память сценария, после этого он не выполняется до следующего loadScenario
     void loadScenario(const String &fileName);
     void exec(const String &eventIdName);
     void exec(uint32_t eventHash);

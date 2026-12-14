@@ -149,7 +149,7 @@ class Ds18b20 : public IoTItem {
             _line = new DsLine((uint8_t)_pin);
             dsLines[_pin] = _line;
             _line->scan();
-            SerialPrint("I", "Ds18b20", "pin " + String(_pin) + ": найдено датчиков " + String(_line->count));
+            SerialPrint("I", "Ds18b20", "pin " + String(_pin) + F(": найдено датчиков ") + String(_line->count));
         } else {
             _line = it->second;
         }
@@ -160,7 +160,7 @@ class Ds18b20 : public IoTItem {
 
     void doByInterval() {
         if (!_hasAddr && !resolveAddr(true)) {
-            sensorFailed("Sensor Ds18b20", "index " + String(_index) + " не найден, на шине датчиков: " + String(_line->count));
+            sensorFailed("Sensor Ds18b20", "index " + String(_index) + F(" не найден, на шине датчиков: ") + String(_line->count));
             return;
         }
 

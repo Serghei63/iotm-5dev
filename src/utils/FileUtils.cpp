@@ -1,12 +1,42 @@
 #include "utils/FileUtils.h"
+#include "WsServer.h"
+
+// Файл сначала пишется под временным именем и заменяет старый, только если записан полностью.
+// Если на flash кончилось место или пропало питание, остаётся прежняя версия.
+// Имя постоянное и короткое: ESP8266 не принимает имена длиннее 31 символа. Папка та же, она создаётся при открытии
+String tmpPath(const String& path) { return path.substring(0, path.lastIndexOf('/') + 1) + F("~tmp"); }
+
+bool replaceFile(const String& path, size_t expected) {
+    String tmp = tmpPath(path);
+    wsFileChanging(path);
+    // размер проверяем после закрытия: о нехватке места LittleFS может узнать только при нём
+    size_t size = 0;
+    auto file = FileFS.open(tmp, FILE_READ);
+    bool ok = (bool)file;
+    if (ok) {
+        size = file.size();
+        file.close();
+        ok = size == expected;
+    }
+#if !USE_LITTLEFS
+    if (ok && FileFS.exists(path)) FileFS.remove(path);  // SPIFFS не заменяет файл при переименовании
+#endif
+    if (ok) ok = FileFS.rename(tmp, path);
+    if (!ok) {
+        FileFS.remove(tmp);
+        SerialPrint("E", F("FS"), String(F("write failed, old file kept: ")) + path + " (" + String(size) + "/" + String(expected) + ")");
+    }
+    onFlashWrite();
+    return ok;
+}
 
 // данная функция записывает файл из буфера страницами указанного размера
-void writeFileUint8tByFrames(const String& filename, uint8_t*& big_buf, size_t length, size_t headerLenth, size_t frameSize) {
+bool writeFileUint8tByFrames(const String& filename, uint8_t*& big_buf, size_t length, size_t headerLenth, size_t frameSize) {
     String path = filepath(filename);
-    auto file = FileFS.open(path, FILE_WRITE);
+    auto file = FileFS.open(tmpPath(path), FILE_WRITE);
     if (!file) {
-        Serial.println(F("failed write file uint8tByFrames"));
-        return;
+        SerialPrint("E", F("FS"), String(F("can't write ")) + path);
+        return false;
     }
     size_t written{headerLenth};
     // SerialPrint("i", "test", filename + ": length=" + String(length) + ", written=" + String(written));
@@ -23,7 +53,7 @@ void writeFileUint8tByFrames(const String& filename, uint8_t*& big_buf, size_t l
         yield();
     }
     file.close();
-    onFlashWrite();
+    return replaceFile(path, length > headerLenth ? length - headerLenth : 1);
 }
 
 void writeFileUint8tByByte(const String& filename, uint8_t*& payload, size_t length, size_t headerLenth) {
@@ -61,21 +91,20 @@ File seekFile(const String& filename, size_t position) {
 const String writeFile(const String& filename, const String& str) {
     String path = filepath(filename);
 #if defined ESP32
-    auto file = FileFS.open(path, FILE_WRITE, true);
+    auto file = FileFS.open(tmpPath(path), FILE_WRITE, true);
 #endif
 #if defined LIBRETINY
-    auto file = FileFS.open(path, FILE_WRITE);
+    auto file = FileFS.open(tmpPath(path), FILE_WRITE);
 #endif
 #ifdef ESP8266
-    auto file = FileFS.open(path, FILE_WRITE);
+    auto file = FileFS.open(tmpPath(path), FILE_WRITE);
 #endif
     if (!file) {
         return "failed";
     }
     file.print(str);
     file.close();
-    return "success";
-    onFlashWrite();
+    return replaceFile(path, str.length()) ? "success" : "failed";
 }
 
 const String writeEmptyFile(const String& filename) {
@@ -93,32 +122,34 @@ const String writeEmptyFile(const String& filename) {
         return "failed";
     }
     file.close();
-    return "success";
     onFlashWrite();
+    return "success";
 }
 
 const String addFileLn(const String& filename, const String& str) {
     String path = filepath(filename);
+    wsFileChanging(path);
     auto file = FileFS.open(path, FILE_APPEND);
     if (!file) {
         return "failed";
     }
     file.println(str);
     file.close();
-    return "success";
     onFlashWrite();
+    return "success";
 }
 
 const String addFile(const String& filename, const String& str) {
     String path = filepath(filename);
+    wsFileChanging(path);
     auto file = FileFS.open(path, FILE_APPEND);
     if (!file) {
         return "failed";
     }
     file.print(str);
     file.close();
-    return "success";
     onFlashWrite();
+    return "success";
 }
 
 const String readFile(const String& filename, size_t max_size) {
@@ -136,6 +167,11 @@ const String readFile(const String& filename, size_t max_size) {
     }
     String temp = file.readString();
     file.close();
+    // памяти не хватило: часть файла, выданная за целый файл, хуже, чем отказ
+    if (temp.length() != size) {
+        SerialPrint("E", F("FS"), String(F("not enough memory to read ")) + path);
+        return "failed";
+    }
     return temp;
 }
 
@@ -146,7 +182,7 @@ bool cutFile(const String& src, const String& dst) {
     String dstPath = filepath(dst);
     SerialPrint(F("i"), F("FS"), "cut " + srcPath + " to " + dstPath);
     if (!FileFS.exists(srcPath)) {
-        SerialPrint(F("E"), F("FS"), "not exist: " + srcPath);
+        SerialPrint(F("E"), F("FS"), String(F("not exist: ")) + srcPath);
         return false;
     }
     if (FileFS.exists(dstPath)) {
@@ -191,12 +227,13 @@ size_t countJsonObj(const String filename, size_t& size) {
 // удаляем файл
 void removeFile(const String& filename) {
     String path = filepath(filename);
+    wsFileChanging(path);
     if (FileFS.exists(path)) {
         if (!FileFS.remove(path)) {
-            SerialPrint("i", "Files", "remove file" + path);
+            SerialPrint("i", "Files", String(F("remove file")) + path);
         }
     } else {
-        SerialPrint("E", "Files", "file not exist " + path);
+        SerialPrint("E", "Files", String(F("file not exist ")) + path);
     }
 }
 
@@ -204,10 +241,10 @@ void removeDirectory(const String& dir) {
     String path = filepath(dir);
     if (FileFS.exists(path)) {
         if (!FileFS.rmdir(path)) {
-            SerialPrint("i", "Files", "remove dir" + path);
+            SerialPrint("i", "Files", String(F("remove dir")) + path);
         }
     } else {
-        SerialPrint("E", "Files", "dir not exist " + path);
+        SerialPrint("E", "Files", String(F("dir not exist ")) + path);
     }
 }
 
@@ -243,7 +280,7 @@ void cleanDirectory(String path) {
         SerialPrint("i", "", buf);
         i++;
         removeFile(buf);
-        SerialPrint("i", "Files", String(i) + ") " + buf + " => deleted");
+        SerialPrint("i", "Files", String(i) + ") " + buf + F(" => deleted"));
 
         filesList = deleteBeforeDelimiter(filesList, ";");
     }
@@ -338,7 +375,7 @@ String createDataBaseSting() {
             String path = "/lgd/" + id + "/" + id + ".txt";
             String fileContent = readFile(path, 10000);
             if (fileContent == "failed") {
-                SerialPrint("i", "Export", "file not exist " + path);
+                SerialPrint("i", "Export", String(F("file not exist ")) + path);
             } else {
                 out += "=>" + fileContent + "\r\n";
             }

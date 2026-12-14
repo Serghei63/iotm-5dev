@@ -5,6 +5,12 @@
 #include "utils/WiFiUtils.h"
 #include "NTP.h"
 #include <new>
+#ifdef ESP8266
+extern "C" {
+#include <cont.h>
+extern cont_t *g_pcont;
+}
+#endif
 
 
 // вызываем все нужное пока зависаем в сценариях
@@ -89,11 +95,26 @@ static bool isTruthy(IoTValue *val) {
     return val->isDecimal ? val->valD != 0 : val->valS != "";
 }
 
+// Общие узлы (переменные и числа) удаляет сам сценарий, остальные - тот узел, в который они входят
+static void drop(ExprAST *node) {
+    if (node && !node->isShared()) delete node;
+}
+
 static void deleteAll(std::vector<ExprAST *> &list) {
-    for (unsigned int i = 0; i < list.size(); i++) {
-        if (list[i]) delete list[i];
-    }
+    for (unsigned int i = 0; i < list.size(); i++) drop(list[i]);
     list.clear();
+}
+
+// Результат сравнений и логических операций. Он один на все узлы: отдельное значение в каждом занимало бы память
+static IoTValue *boolValue(bool val) {
+    static IoTValue values[2];
+    values[1].valD = 1;
+    return &values[val];
+}
+
+// Слова, которыми элементы и функции сообщают, что значения нет
+static bool isNoValue(const IoTValue *val) {
+    return !val->isDecimal && (val->valS == "none" || val->valS == "nan" || val->valS == "NaN" || val->valS == "null");
 }
 
 /// NumberExprAST - Класс узла выражения для числовых литералов (Например, "1.0").
@@ -105,6 +126,8 @@ class NumberExprAST : public ExprAST {
         Val.valD = strtod(val.c_str(), 0);
         Val.valS = val;  // сохраняем исходный вид числа для строковых сравнений и сложения со строками
     }
+
+    bool isShared() { return true; }
 
     IoTValue *exec() {
         if (isIotScenException) return nullptr;
@@ -137,6 +160,8 @@ class VariableExprAST : public ExprAST {
    public:
     VariableExprAST(uint32_t nameHash) : NameHash(nameHash) {}
 
+    bool isShared() { return true; }
+
     int setValue(IoTValue *val, bool generateEvent) {
         IoTItem *Item = findIoTItem(NameHash);
         if (!Item) return 0;
@@ -158,13 +183,12 @@ class VariableExprAST : public ExprAST {
 /// UnaryNotExprAST - Класс узла выражения для логического отрицания "!x".
 class UnaryNotExprAST : public ExprAST {
     ExprAST *Operand;
-    IoTValue val;
 
    public:
     UnaryNotExprAST(ExprAST *operand) : Operand(operand) {}
 
     ~UnaryNotExprAST() {
-        if (Operand) delete Operand;
+        drop(Operand);
     }
 
     IoTValue *exec() {
@@ -174,8 +198,7 @@ class UnaryNotExprAST : public ExprAST {
         IoTValue *opVal = Operand->exec();
         if (opVal == nullptr) return nullptr;
 
-        val.valD = !isTruthy(opVal);
-        return &val;
+        return boolValue(!isTruthy(opVal));
     }
 };
 
@@ -198,8 +221,8 @@ class BinaryExprAST : public ExprAST {
         : Op(op), LHS(lhs), RHS(rhs) {}
 
     ~BinaryExprAST() {
-        if (LHS) delete LHS;
-        if (RHS) delete RHS;
+        drop(LHS);
+        drop(RHS);
         if (val) delete val;
     }
 
@@ -236,97 +259,101 @@ class BinaryExprAST : public ExprAST {
     }
 
     IoTValue *calc(signed char op, IoTValue *lhs, IoTValue *rhs) {
+        switch (op) {
+            case '|':
+                return boolValue(isTruthy(lhs) || isTruthy(rhs));
+            case '&':
+                return boolValue(isTruthy(lhs) && isTruthy(rhs));
+            case '>':
+            case '<':
+            case tok_lesseq:
+            case tok_greateq:
+                return boolValue(compare(op, lhs, rhs));
+            case tok_equal:
+                return boolValue(isEqual(lhs, rhs));
+            case tok_notequal:
+                return boolValue(!isEqual(lhs, rhs));
+        }
+
         IoTValue *val = getVal();
         if (val == nullptr) return nullptr;
+        val->isDecimal = true;
+        switch (op) {
+            case '*':
+                val->valD = numberOf(lhs) * numberOf(rhs);
+                break;
+            case '/':
+                if (numberOf(rhs) != 0)
+                    val->valD = numberOf(lhs) / numberOf(rhs);
+                else
+                    val->valD = 3.4E+38;
+                break;
 
-        // все бинарные операции кроме +, -, != и == обязаны работать с числами
-        if (op != '+' && op != '-' && op != tok_equal && op != tok_notequal) {
-            // поэтому преобразовываем строки в булевые интерпретации
-            if (!lhs->isDecimal) lhs->valD = lhs->valS != "";  // пустая строка = false
-            if (!rhs->isDecimal) rhs->valD = rhs->valS != "";  // пустая строка = false
+            case '+':
+                if (lhs->isDecimal && rhs->isDecimal)
+                    val->valD = lhs->valD + rhs->valD;
+                else {
+                    fillText(lhs);
+                    fillText(rhs);
+                    val->valS = lhs->valS + rhs->valS;
+                    val->valD = 1;
+                    val->isDecimal = false;
+                }
+                break;
 
-            val->isDecimal = true;
-            switch (op) {
-                case '>':
-                    val->valD = lhs->valD > rhs->valD;
-                    break;
-                case '<':
-                    val->valD = lhs->valD < rhs->valD;
-                    break;
-                case tok_lesseq:
-                    val->valD = lhs->valD <= rhs->valD;
-                    break;
-                case tok_greateq:
-                    val->valD = lhs->valD >= rhs->valD;
-                    break;
+            case '-':
+                if (lhs->isDecimal && rhs->isDecimal)
+                    val->valD = lhs->valD - rhs->valD;
+                else {
+                    fillText(lhs);
+                    fillText(rhs);
+                    val->valS = lhs->valS;
+                    val->valS.replace(rhs->valS, "");
+                    val->valD = 1;
+                    val->isDecimal = false;
+                }
+                break;
 
-                case '*':
-                    val->valD = lhs->valD * rhs->valD;
-                    break;
-                case '/':
-                    if (rhs->valD != 0)
-                        val->valD = lhs->valD / rhs->valD;
-                    else
-                        val->valD = 3.4E+38;
-                    break;
-
-                case '|':
-                    val->valD = lhs->valD || rhs->valD;
-                    break;
-                case '&':
-                    val->valD = lhs->valD && rhs->valD;
-                    break;
-
-                default:
-                    break;
-            }
-        } else {    // иначе имеем дело с операциями + или - или == или !=, которые могут работать с разными типами данных
-            if (lhs->isDecimal && lhs->valS == "") lhs->valS = (String)lhs->valD;   // небольшой костыль пока не переделаем работу со значениями, планируется добавить long, работу со временем, перенести округление и модификаторы в IoTValue
-            if (rhs->isDecimal && rhs->valS == "") rhs->valS = (String)rhs->valD;   // пока для сохранения округления в IoTItem применяется хитрость с сохранением внешнего вида числа в строку valS,
-                                                                                    // но некоторые модули и системные не делают этого, поэтому отлавливаем эту ситуацию тут и учитываем.
-            val->isDecimal = true;
-            switch (op) {
-                case tok_equal:
-                    if (lhs->isDecimal && rhs->isDecimal)
-                        val->valD = lhs->valD == rhs->valD;
-                    else
-                        val->valD = compStr(lhs->valS, rhs->valS);
-                    break;
-
-                case tok_notequal:
-                    if (lhs->isDecimal && rhs->isDecimal)
-                        val->valD = lhs->valD != rhs->valD;
-                    else
-                        val->valD = !compStr(lhs->valS, rhs->valS);
-                    break;
-
-                case '+':
-                    if (lhs->isDecimal && rhs->isDecimal)
-                        val->valD = lhs->valD + rhs->valD;
-                    else {
-                        val->valS = lhs->valS + rhs->valS;
-                        val->valD = 1;
-                        val->isDecimal = false;
-                    }
-                    break;
-
-                case '-':
-                    if (lhs->isDecimal && rhs->isDecimal)
-                        val->valD = lhs->valD - rhs->valD;
-                    else {
-                        val->valS = lhs->valS;
-                        val->valS.replace(rhs->valS, "");
-                        val->valD = 1;
-                        val->isDecimal = false;
-                    }
-                    break;
-
-                default:
-                    break;
-            }
+            default:
+                break;
         }
         if (val->isDecimal) val->valS = "";  // числовой результат не должен нести строковое представление предыдущих вычислений
         return val;
+    }
+
+    // умножение, деление и сравнение работают с числами: непустая строка считается единицей, пустая - нулём
+    static float numberOf(const IoTValue *val) {
+        return val->isDecimal ? val->valD : val->valS != "";
+    }
+
+    // небольшой костыль пока не переделаем работу со значениями, планируется добавить long, работу со временем, перенести округление и модификаторы в IoTValue
+    // пока для сохранения округления в IoTItem применяется хитрость с сохранением внешнего вида числа в строку valS,
+    // но некоторые модули и системные не делают этого, поэтому отлавливаем эту ситуацию тут и учитываем.
+    static void fillText(IoTValue *val) {
+        if (val->isDecimal && val->valS == "") val->valS = (String)val->valD;
+    }
+
+    bool isEqual(IoTValue *lhs, IoTValue *rhs) {
+        if (lhs->isDecimal && rhs->isDecimal) return lhs->valD == rhs->valD;
+        fillText(lhs);
+        fillText(rhs);
+        return compStr(lhs->valS, rhs->valS);
+    }
+
+    static bool compare(signed char op, const IoTValue *lhs, const IoTValue *rhs) {
+        // значения нет: времени ещё не известно, датчик не ответил. Такое сравнение всегда ложно
+        if (isNoValue(lhs) || isNoValue(rhs)) return false;
+        // две строки сравниваются по алфавиту, так можно сравнивать время "07:30" и даты вида "2026-12-14"
+        if (!lhs->isDecimal && !rhs->isDecimal && lhs->valS != "" && rhs->valS != "") {
+            int diff = strcmp(lhs->valS.c_str(), rhs->valS.c_str());
+            if (op == '>') return diff > 0;
+            if (op == '<') return diff < 0;
+            return op == tok_lesseq ? diff <= 0 : diff >= 0;
+        }
+        float a = numberOf(lhs), b = numberOf(rhs);
+        if (op == '>') return a > b;
+        if (op == '<') return a < b;
+        return op == tok_lesseq ? a <= b : a >= b;
     }
 
     bool compStr(const String &str1, const String &str2) {
@@ -347,7 +374,8 @@ class CallExprAST : public ExprAST {
         callop_exit,
         callop_getIntFromNet,
         callop_doByInterval,
-        callop_setInterval
+        callop_setInterval,
+        callop_age
     };
 
     uint32_t CalleeHash;
@@ -367,6 +395,8 @@ class CallExprAST : public ExprAST {
             operation = callop_doByInterval;
         else if (Cmd == F("setInterval"))
             operation = callop_setInterval;
+        else if (Cmd == F("age"))
+            operation = callop_age;
         else
             operation = callop_module;
     }
@@ -390,8 +420,13 @@ class CallExprAST : public ExprAST {
         if (!Item) return nullptr;
 
         if (operation == callop_getIntFromNet) {
+            ret.clear();
             ret.valD = Item->getIntFromNet();
-            ret.isDecimal = true;
+            return &ret;
+
+        } else if (operation == callop_age) {  // сколько секунд назад элемент получил последнее значение
+            ret.clear();
+            ret.valD = Item->getAge();
             return &ret;
 
         } else if (operation == callop_doByInterval) {  // вызываем системную функцию периодического выполнения вне таймера
@@ -415,8 +450,8 @@ class CallExprAST : public ExprAST {
         if (operation == callop_setInterval) {  // меняем интервал выполнения задач модуля налету
             if (ArgsAsIoTValue.size() == 1) {
                 Item->setInterval(ArgsAsIoTValue[0].valD);
+                ret.clear();
                 ret.valD = Item->getInterval();
-                ret.isDecimal = true;
                 return &ret;
             }
         }
@@ -542,7 +577,7 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
     switch (command) {
         case sysop_reboot:
             saveValuesNow();
-            ESP.restart();
+            ESP.restart();  // если сценарий перезагружает плату сразу после каждого включения, сработает безопасный запуск
             break;
         case sysop_digitalRead:
             if (param.size()) {
@@ -558,8 +593,7 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
             break;
         case sysop_digitalWrite:
             if (param.size() == 2) {
-                IoTgpio.pinMode(param[0].valD, OUTPUT);
-                IoTgpio.digitalWrite(param[0].valD, param[1].valD);
+                IoTgpio.pinOutput(param[0].valD, param[1].valD);
             }
             break;
         case sysop_digitalInvert:
@@ -570,14 +604,16 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
             break;
         case sysop_deepSleep:
             if (param.size()) {
-                Serial.printf("Ушел спать на %d сек...", (int)param[0].valD);
+                Serial.printf_P(PSTR("Ушел спать на %d сек..."), (int)param[0].valD);
 #if defined(ESP32)
                 esp_sleep_enable_timer_wakeup(param[0].valD * 1000000);
                 delay(1000);
                 saveValuesNow();
+                safeStartSleep(param[0].valD);
                 esp_deep_sleep_start();
 #elif defined(ESP8266)
                 saveValuesNow();
+                safeStartSleep(param[0].valD);
                 ESP.deepSleep(param[0].valD * 1000000);
 #endif
             }
@@ -594,7 +630,7 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
             if (param.size() == 2) {
                 String tmpStr = param[1].valS;
                 if (param[1].isDecimal) tmpStr = String(param[1].valD);
-                value.valD = mqtt.publish(param[0].valS.c_str(),  tmpStr.c_str(), false);
+                value.valD = publish(param[0].valS, tmpStr);
             }
             break;
         case sysop_getUptime:
@@ -707,9 +743,9 @@ class IfExprAST : public ExprAST {
     }
 
     ~IfExprAST() {
-        if (Cond) delete Cond;
-        if (Then) delete Then;
-        if (Else) delete Else;
+        drop(Cond);
+        drop(Then);
+        drop(Else);
         if (IDHashes) delete[] IDHashes;
     }
 };
@@ -755,9 +791,14 @@ int IoTScenario::getLastChar() {
 
 /// gettok - Возвращает следующий токен из файла сценария.
 int IoTScenario::gettok() {
-    // Пропускаем пробелы.
-    while (isspace(LastChar) || LastChar == ';')
-        LastChar = getLastChar();
+    // Пропускаем пробелы и комментарии до конца строки
+    while (1) {
+        while (isspace(LastChar) || LastChar == ';')
+            LastChar = getLastChar();
+        if (LastChar != '#') break;
+        do LastChar = getLastChar();
+        while (LastChar != EOF && LastChar != '\n' && LastChar != '\r');
+    }
 
     if (isalpha(LastChar) || LastChar == '_') {  // идентификатор: [a-zA-Z][a-zA-Z0-9]*
         IdentifierStr = String((char)LastChar);
@@ -782,16 +823,8 @@ int IoTScenario::gettok() {
         return tok_number;
     }
 
-    if (LastChar == '#') {
-        // Комментарий до конца строки
-        do LastChar = getLastChar();
-        while (LastChar != EOF && LastChar != '\n' && LastChar != '\r');
-
-        if (LastChar != EOF)
-            return gettok();
-    }
-
     if (LastChar == '"') {  // "строка"
+        int startLine = curLine;
         IdentifierStr = "";
         LastChar = getLastChar();
         while (LastChar != '"' && LastChar != EOF) {
@@ -808,6 +841,10 @@ int IoTScenario::gettok() {
                 IdentifierStr += (char)LastChar;
             }
             LastChar = getLastChar();
+        }
+        if (LastChar == EOF) {
+            curLine = startLine;
+            Error(F("у кавычки нет пары"));
         }
         LastChar = getLastChar();
 
@@ -866,9 +903,61 @@ int IoTScenario::GetTokPrecedence() {
 
 /// Error* - Это небольшие вспомогательные функции для обработки ошибок.
 ExprAST *IoTScenario::Error(const String &Str) {
-    Serial.printf("Scenario error in line %d: %s\n", curLine, Str.c_str());
+    Serial.printf_P(PSTR("Scenario error in line %d: %s\n"), curLine, Str.c_str());
+    if (!_parseError) _errorText = String(F("около строки ")) + String(curLine) + ": " + Str;
     _parseError = true;
     return nullptr;
+}
+
+// Отдельные функции, а не строки по месту: временные строки занимали бы стек на каждом уровне вложенности
+ExprAST *IoTScenario::Error(const __FlashStringHelper *text) { return Error(String(text)); }
+
+ExprAST *IoTScenario::unexpectedToken() {
+    if (CurTok == tok_eof) return Error(F("сценарий неожиданно закончился"));
+    if (CurTok == tok_then || CurTok == tok_else) return Error(F("лишнее слово then или else"));
+    if (CurTok <= ' ' || CurTok >= 127) return Error(F("непонятная запись"));
+    String text = F("лишний символ ");
+    text += (char)CurTok;
+    return Error(text);
+}
+
+ExprAST *IoTScenario::negative(ExprAST *operand) { return new BinaryExprAST('-', addNumber("0"), operand); }
+
+// Запоминаем, какие элементы участвуют в условии
+void IoTScenario::addCondHash() {
+    for (unsigned int i = 0; i < _condHashes.size(); i++) {
+        if (_condHashes[i] == IdentifierHash) return;
+    }
+    _condHashes.push_back(IdentifierHash);
+}
+
+// Одинаковые переменные и числа в сценарии - это один и тот же узел, так дерево занимает заметно меньше памяти
+ExprAST *IoTScenario::addLeaf(uint32_t key, ExprAST *(*create)(uint32_t key, const String &text), const String &text) {
+    for (unsigned int i = 0; i < _leaves.size(); i++) {
+        if (_leaves[i].key == key) return _leaves[i].node;
+    }
+    ExprAST *node = create(key, text);
+    _leaves.push_back({key, node});
+    return node;
+}
+
+static ExprAST *createVariable(uint32_t key, const String &text) { return new VariableExprAST(key); }
+static ExprAST *createNumber(uint32_t key, const String &text) { return new NumberExprAST(text); }
+
+ExprAST *IoTScenario::addVariable(uint32_t nameHash) { return addLeaf(nameHash, createVariable, ""); }
+// имя переменной не может начинаться с решётки, поэтому число и переменная не совпадут
+ExprAST *IoTScenario::addNumber(const String &text) { return addLeaf(hashFNV1a("#" + text), createNumber, text); }
+
+// Разбор вложенных скобок и условий вызывает сам себя. Если стек закончится, плата перезагрузится, и так при каждом включении
+#define SCENARIO_STACK_RESERVE 1400
+#define SCENARIO_MAX_DEPTH 60
+bool IoTScenario::tooDeep() {
+#ifdef ESP8266
+    char here;
+    return &here - (char *)g_pcont->stack < SCENARIO_STACK_RESERVE;
+#else
+    return _depth > SCENARIO_MAX_DEPTH;
+#endif
 }
 
 ExprAST *IoTScenario::ParseIdentifierExpr(bool callFromCondition) {
@@ -888,12 +977,12 @@ ExprAST *IoTScenario::ParseIdentifierExpr(bool callFromCondition) {
 
     if (CurTok != '(') {  // Обычная переменная.
         // создаем экземпляр переменной в любом случае, даж если элемента нет, т.к. переменная может придти из сети позже
-        ExprAST *Var = new VariableExprAST(IdHash);
+        ExprAST *Var = addVariable(IdHash);
 
         if (CurTok == tok_inc || CurTok == tok_dec) {  // постфиксные a++ и a--
             signed char op = CurTok == tok_inc ? tok_addassign : tok_subassign;
             getNextToken();
-            return new BinaryExprAST(op, Var, new NumberExprAST("1"));
+            return new BinaryExprAST(op, Var, addNumber("1"));
         }
         return Var;
     }
@@ -914,7 +1003,7 @@ ExprAST *IoTScenario::ParseIdentifierExpr(bool callFromCondition) {
 
             if (CurTok != ',') {
                 deleteAll(Args);
-                return Error(F("Expected ')' or ',' in argument list"));
+                return Error(F("в списке аргументов нет запятой или закрывающей скобки )"));
             }
             getNextToken();
         }
@@ -935,7 +1024,7 @@ ExprAST *IoTScenario::ParseNumberExpr(bool negative) {
 
     String numText = NumStr;
     if (negative) numText = "-" + NumStr;
-    ExprAST *Result = new NumberExprAST(numText);
+    ExprAST *Result = addNumber(numText);
     getNextToken();  // получаем число
     return Result;
 }
@@ -946,16 +1035,20 @@ ExprAST *IoTScenario::ParseParenExpr(bool callFromCondition) {
     if (!V) return nullptr;
 
     if (CurTok != ')') {
-        delete V;
-        return Error(F("expected ')'"));
+        drop(V);
+        return Error(F("нет закрывающей скобки )"));
     }
     getNextToken();  // получаем ).
     return V;
 }
 
+static __attribute__((noinline)) ExprAST *createBrackets(std::vector<ExprAST *> &list) { return new BracketsExprAST(list); }
+static __attribute__((noinline)) ExprAST *createIf(ExprAST *cond, ExprAST *then, ExprAST *other, std::vector<uint32_t> *hashes) { return new IfExprAST(cond, then, other, hashes); }
+
 ExprAST *IoTScenario::ParseBracketsExpr(bool callFromCondition) {
     if (_parseError) return nullptr;
 
+    int startLine = curLine;
     getNextToken();  // получаем {.
     std::vector<ExprAST *> bracketsList;
 
@@ -969,12 +1062,13 @@ ExprAST *IoTScenario::ParseBracketsExpr(bool callFromCondition) {
 
         if (CurTok == tok_eof) {
             deleteAll(bracketsList);
-            return Error(F("Expected '}'"));
+            curLine = startLine;
+            return Error(F("у скобки { нет закрывающей }"));
         }
     }
 
     getNextToken();  // получаем }.
-    return new BracketsExprAST(bracketsList);
+    return createBrackets(bracketsList);
 }
 
 ExprAST *IoTScenario::ParseQuotesExpr() {
@@ -987,6 +1081,7 @@ ExprAST *IoTScenario::ParseQuotesExpr() {
 
 ExprAST *IoTScenario::ParseIfExpr() {
     if (_parseError) return nullptr;
+    if (tooDeep()) return Error(F("слишком много вложенных условий или скобок"));
 
     bool topLevel = _ifDepth++ == 0;
     getNextToken();  // Получаем if.
@@ -996,59 +1091,55 @@ ExprAST *IoTScenario::ParseIfExpr() {
     if (!Cond) return nullptr;
 
     if (CurTok != tok_then) {
-        delete Cond;
-        return Error(F("expected then"));
+        drop(Cond);
+        return Error(F("после условия нет слова then"));
     }
     getNextToken();  // Получаем then
 
     ExprAST *Then = ParseExpression(false);
     if (!Then) {
-        delete Cond;
+        drop(Cond);
         return nullptr;
     }
 
     ExprAST *Else = nullptr;
     if (CurTok == tok_else) {
         getNextToken();
-        Else = ParseExpression(false);
+        Else = CurTok == tok_if ? ParseIfExpr() : ParseExpression(false);  // else if - без лишних вызовов, их бывает много
         if (!Else) {
-            delete Cond;
-            delete Then;
+            drop(Cond);
+            drop(Then);
             return nullptr;
         }
     }
 
     _ifDepth--;
     // ИД из условий вложенных if тоже относятся к if верхнего уровня, т.к. только он проверяется при событии
-    return new IfExprAST(Cond, Then, Else, topLevel ? &_condHashes : nullptr);
+    return createIf(Cond, Then, Else, topLevel ? &_condHashes : nullptr);
 }
 
 ExprAST *IoTScenario::ParsePrimary(bool callFromCondition) {
+    if (tooDeep()) return Error(F("слишком много вложенных условий или скобок"));
+    _depth++;
+    ExprAST *node = ParsePrimaryToken(callFromCondition);
+    _depth--;
+    return node;
+}
+
+ExprAST *IoTScenario::ParsePrimaryToken(bool callFromCondition) {
     switch (CurTok) {
         default:
-            Serial.println(CurTok);
-            return Error(F("unknown token when expecting an expression"));
-        case tok_identifier: {
-            if (callFromCondition) {
-                bool found = false;
-                for (unsigned int i = 0; i < _condHashes.size(); i++) {
-                    if (_condHashes[i] == IdentifierHash) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) _condHashes.push_back(IdentifierHash);
-            }
+            return unexpectedToken();
+        case tok_identifier:
+            if (callFromCondition) addCondHash();
             return ParseIdentifierExpr(callFromCondition);
-        }
         case tok_number:
             return ParseNumberExpr();
         case '-': {  // унарный минус
             getNextToken();
             if (CurTok == tok_number) return ParseNumberExpr(true);
             ExprAST *Operand = ParsePrimary(callFromCondition);
-            if (!Operand) return nullptr;
-            return new BinaryExprAST('-', new NumberExprAST("0"), Operand);
+            return Operand ? negative(Operand) : nullptr;
         }
         case '!': {  // логическое отрицание
             getNextToken();
@@ -1071,7 +1162,7 @@ ExprAST *IoTScenario::ParseBinOpRHS(int ExprPrec, ExprAST *LHS, bool callFromCon
     // Если это бинарный оператор, получаем его приоритет
     while (1) {
         if (_parseError) {
-            delete LHS;
+            drop(LHS);
             return nullptr;
         }
 
@@ -1089,7 +1180,7 @@ ExprAST *IoTScenario::ParseBinOpRHS(int ExprPrec, ExprAST *LHS, bool callFromCon
         // Разобрать первичное выражение после бинарного оператора
         ExprAST *RHS = ParsePrimary(callFromCondition);
         if (!RHS) {
-            delete LHS;
+            drop(LHS);
             return nullptr;
         }
 
@@ -1099,7 +1190,7 @@ ExprAST *IoTScenario::ParseBinOpRHS(int ExprPrec, ExprAST *LHS, bool callFromCon
         if (TokPrec < NextPrec) {
             RHS = ParseBinOpRHS(TokPrec + 1, RHS, callFromCondition);
             if (RHS == nullptr) {
-                delete LHS;
+                drop(LHS);
                 return nullptr;
             }
         }
@@ -1116,8 +1207,22 @@ ExprAST *IoTScenario::ParseExpression(bool callFromCondition) {
 }
 
 void IoTScenario::clear() {
+    if (_execDepth > 0) return;  // сейчас выполняется
     deleteAll(_ifs);
     std::vector<ExprAST *>().swap(_ifs);
+    for (unsigned int i = 0; i < _leaves.size(); i++) delete _leaves[i].node;
+    std::vector<Leaf>().swap(_leaves);
+}
+
+// Ошибка видна на странице "Системные": блоки сценария после неё не работают, и без сообщения этого не заметить
+void IoTScenario::reportError() {
+    static bool reported = false;
+    if (!_parseError && !reported) return;
+    reported = _parseError;
+    String text;
+    if (_parseError) text = _errorText + F(". Дальше этого места сценарий не работает");
+    jsonWriteStr(errorsHeapJson, F("scn"), text);
+    _errorText = String();
 }
 
 // разбираем файл сценария в дерево AST один раз, далее при событиях работаем только с деревом в памяти
@@ -1130,11 +1235,12 @@ void IoTScenario::loadScenario(const String &fileName) {
     clear();
     isIotScenException = false;
     _parseError = false;
+    _depth = 0;
 
     if (file) file.close();
     file = FileFS.open(fileName.c_str(), "r");
     if (!file) {
-        Error(F("Open file scenario error"));
+        SerialPrint("E", F("Scenario"), F("open file error"));
         return;
     }
 
@@ -1158,11 +1264,13 @@ void IoTScenario::loadScenario(const String &fileName) {
     file.close();
     std::vector<uint32_t>().swap(_condHashes);
     _ifs.shrink_to_fit();
+    _leaves.shrink_to_fit();
+    reportError();
 
     if (_parseError)
-        SerialPrint("E", F("Scenario"), "parsing stopped at line " + String(curLine) + ", loaded blocks: " + String(_ifs.size()));
+        SerialPrint("E", F("Scenario"), String(F("parsing stopped at line ")) + String(curLine) + F(", loaded blocks: ") + String(_ifs.size()));
     else
-        SerialPrint("i", F("Scenario"), "loaded blocks: " + String(_ifs.size()) + ", free heap: " + String(ESP.getFreeHeap()));
+        SerialPrint("i", F("Scenario"), String(F("loaded blocks: ")) + String(_ifs.size()) + F(", free heap: ") + String(ESP.getFreeHeap()));
 }
 
 void IoTScenario::exec(const String &eventIdName) {

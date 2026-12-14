@@ -151,8 +151,8 @@ function conf(i){
   return c}
 
 /* ---------- связь с платой ---------- */
-var ws=null,wsTry=0,wsTimer=0,wsAlive=0,hiddenTimer=0;
-function setOnline(v){$("conn").className=v?"ok":"";$("conn").textContent=v?"На связи":"Нет связи";document.body.classList.toggle("offl",!v)}
+var ws=null,full=false,wsTry=0,wsTimer=0,wsAlive=0,hiddenTimer=0;
+function setOnline(v){$("conn").className=v?"ok":"";$("conn").textContent=v?"На связи":full?"Мест нет, закройте лишние вкладки":"Нет связи";document.body.classList.toggle("offl",!v)}
 function tx(s){if(ws&&ws.readyState===1){ws.send(s);return true}return false}
 function connect(){
   clearTimeout(wsTimer);if(ws||document.hidden)return;
@@ -178,6 +178,7 @@ window.addEventListener("pageshow",function(e){if(e.persisted)connect()});
 var dec=new TextDecoder();
 function onData(d){
   if(typeof d==="string"){
+    if(d==="/full|"){full=true;wsTry=2;return drop(ws)}  // плата обслуживает не больше трёх страниц
     if(d==="/parend|"&&D&&D.pages.some(function(p){return p.items.some(function(i){return i.id&&conf(i).kind==="chart"})})){ch={};tx("/charts|")}
     return}
   var b=new Uint8Array(d),h=dec.decode(b.subarray(0,6)),n=parseInt(dec.decode(b.subarray(7,11)),10)||12,j;
@@ -197,6 +198,7 @@ function onData(d){
 function last(t){return String(t).slice(String(t).lastIndexOf("/")+1)}
 var layRaw="";
 function onLayout(a){
+  full=false;
   var raw=JSON.stringify(a);
   if(raw!==layRaw){
     layRaw=raw;defs={};

@@ -2,7 +2,9 @@
 #include "Global.h"
 #include "EspFileSystem.h"
 
-extern void writeFileUint8tByFrames(const String& filename, uint8_t*& big_buf, size_t length, size_t headerLenth, size_t frameSize);
+extern String tmpPath(const String& path);                        // временное имя, под которым файл записывается
+extern bool replaceFile(const String& path, size_t expected);     // заменить файл временным, если тот записан полностью
+extern bool writeFileUint8tByFrames(const String& filename, uint8_t*& big_buf, size_t length, size_t headerLenth, size_t frameSize);
 extern void writeFileUint8tByByte(const String& filename, uint8_t*& payload, size_t length, size_t headerLenth);
 extern File seekFile(const String& filename, size_t position = 0);
 extern const String writeFile(const String& filename, const String& str);
@@ -28,8 +30,8 @@ String createDataBaseSting();
 void writeDataBaseSting(String input);
 
 struct IoTFSInfo {
-    size_t totalBytes;
-    float freePer;
+    size_t totalBytes = 0;
+    float freePer = 0;
 };
 
 extern IoTFSInfo getFSInfo();

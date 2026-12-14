@@ -8,13 +8,12 @@ extern bool wsClientAuthenticated[WEBSOCKETS_CLIENT_MAX];
 extern bool webAuthEnabled();
 extern bool webCredsMatch(const String& user, const String& pass);
 extern bool authTokenValid(const String& token);
-void sendCharsToWs(const char* header, const char* payload, size_t plen, int client_id);
 
 #ifdef STANDARD_WEB_SOCKETS
 // сколько проверок подряд (раз в 3 секунды) клиент может не отвечать, прежде чем соединение будет закрыто
 #define WS_ALIVE_CHECKS 3
 
-static void wsClientAlive(uint8_t num) {
+void wsClientAlive(uint8_t num) {
     if (num < WEBSOCKETS_CLIENT_MAX) ws_clients[num] = WS_ALIVE_CHECKS;
 }
 
@@ -33,7 +32,7 @@ void wsCheckClients() {
             ws_clients[i] = -1;
         } else {
             ws_clients[i]--;
-            standWebSocket.sendPing(i);
+            wsSendPing(i);
         }
     }
 }
@@ -41,96 +40,10 @@ void wsCheckClients() {
 void standWebSocketsInit() {
     standWebSocket.begin();
     standWebSocket.onEvent(webSocketEvent);
-    SerialPrint("i", "WS", "WS server initialized");
+    SerialPrint("i", "WS", F("WS server initialized"));
     for (size_t i = 0; i < WEBSOCKETS_CLIENT_MAX; i++)
     {
         ws_clients[i] = -1;
-    }
-}
-
-// JSON-экранирование строки в буфер dst (ёмкость cap). Возвращает длину результата без завершающего нуля;
-// длина считается полностью даже если места не хватило (dst == nullptr - только подсчёт)
-static size_t jsonEscapeInto(char* dst, size_t cap, const char* src) {
-    size_t n = 0;
-    for (; *src; src++) {
-        char c = *src;
-        char tmp[8];
-        const char* rep = nullptr;
-        if (c == '"') rep = "\\\"";
-        else if (c == '\\') rep = "\\\\";
-        else if (c == '\n') rep = "\\n";
-        else if (c == '\r') rep = "\\r";
-        else if (c == '\t') rep = "\\t";
-        else if ((uint8_t)c < 0x20) {
-            snprintf(tmp, sizeof(tmp), "\\u%04x", (unsigned)(uint8_t)c);
-            rep = tmp;
-        }
-        size_t l = rep ? strlen(rep) : 1;
-        if (dst && n + l <= cap) {
-            if (rep) memcpy(dst + n, rep, l);
-            else dst[n] = c;
-        }
-        n += l;
-    }
-    return n;
-}
-
-// Отправка одной пары {"id":"value"} отдельным сообщением "params".
-// Короткие пары собираются в буфере на стеке, длинные - во временном буфере в куче. Большая строка со всеми значениями не создаётся.
-static void sendParamPair(const String& id, const String& value, int num) {
-    size_t li = jsonEscapeInto(nullptr, 0, id.c_str());
-    size_t lv = jsonEscapeInto(nullptr, 0, value.c_str());
-    size_t need = 2 + li + 3 + lv + 2;  // {"id":"value"}
-    char small[96];
-    char* buf = (need < sizeof(small)) ? small : (char*)malloc(need + 1);
-    if (!buf) {
-        SerialPrint("E", "WS", F("no memory for params"));
-        return;
-    }
-    size_t p = 0;
-    buf[p++] = '{';
-    buf[p++] = '"';
-    p += jsonEscapeInto(buf + p, li, id.c_str());
-    buf[p++] = '"';
-    buf[p++] = ':';
-    buf[p++] = '"';
-    p += jsonEscapeInto(buf + p, lv, value.c_str());
-    buf[p++] = '"';
-    buf[p++] = '}';
-    buf[p] = 0;
-    sendCharsToWs("params", buf, p, num);
-    if (buf != small) free(buf);
-}
-
-// Значения всех элементов. Пары собираются в сообщения "params" до WS_PARAMS_SIZE байт:
-// отдельный пакет на каждый элемент заметно замедляет открытие страницы
-#define WS_PARAMS_SIZE 1000
-static void sendAllParams(int num) {
-    String buf;
-    bool packed = buf.reserve(WS_PARAMS_SIZE + 8);  // если памяти нет, отправляем по одной паре
-    for (std::list<IoTItem*>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
-        if (!(*it)->iAmLocal) continue;
-        if ((*it)->getSubtype() == "Loging" || (*it)->getSubtype() == "LogingDaily") continue;
-        String id = (*it)->getID();
-        String value = (*it)->getValue();
-        size_t need = jsonEscapeInto(nullptr, 0, id.c_str()) + jsonEscapeInto(nullptr, 0, value.c_str()) + 6;  // ,"id":"value"
-        if (!packed || need > WS_PARAMS_SIZE) {
-            sendParamPair(id, value, num);
-            continue;
-        }
-        if (buf.length() && buf.length() + need > WS_PARAMS_SIZE) {
-            buf += '}';
-            sendCharsToWs("params", buf.c_str(), buf.length(), num);
-            buf = "";
-        }
-        buf += buf.length() ? ',' : '{';
-        jsonAppendString(buf, id);
-        buf += ':';
-        jsonAppendString(buf, value);
-    }
-    if (buf.length()) {
-        buf += '}';
-        sendCharsToWs("params", buf.c_str(), buf.length(), num);
     }
 }
 
@@ -140,31 +53,82 @@ static bool wsClientAllowed(uint8_t num) {
     return num < WEBSOCKETS_CLIENT_MAX && wsClientAuthenticated[num];
 }
 
+// Новая конфигурация применяется не в обработчике сообщения, а после него: там в памяти ещё лежит само сообщение
+// (весь текст сценария), и вместе с новыми элементами оно занимало бы место, которого может не хватить
+static bool reconfigureAsked = false;
+static int reconfigureClient = -1;  // кому потом показать, нет ли ошибок в сценарии
+// Обновление с сервера тоже запускается после обработчика
+static bool upgradeAsked = false;
+static String upgradePath;
+
+// Сообщаем странице, записан ли файл: раньше она считала сохранённым всё, что отправила
+static void replySaved(uint8_t num, const __FlashStringHelper* what, bool ok) {
+    String data = String(F("{\"what\":\"")) + what + (ok ? F("\",\"ok\":1}") : F("\",\"ok\":0}"));
+    sendCharsToWs("issave", data.c_str(), data.length(), num);
+}
+
+// Настройки - это объект json, который поместится в память при включении
+static bool settingsValid(const char* text, size_t length) {
+    if (length < 2 || length >= SETTINGS_MAX_SIZE) return false;
+    StaticJsonDocument<16> filter;
+    filter["-"] = true;  // содержимое не нужно, только проверяем запись
+    StaticJsonDocument<64> doc;
+    return !deserializeJson(doc, text, length, DeserializationOption::Filter(filter)) && doc.is<JsonObject>();
+}
+
+void reconfigureIfAsked() {
+    if (upgradeAsked) {
+        upgradeAsked = false;
+        String path = upgradePath;
+        upgradePath = String();
+        upgrade_firmware(3, path);
+        return;
+    }
+    if (!reconfigureAsked) return;
+    reconfigureAsked = false;
+    saveValuesNow();    // ниже значения будут заново прочитаны с флешки
+    iotScen.clear();    // прежний сценарий вместе с новыми элементами может не поместиться в память
+    clearConfigure();
+    globalVarsSync();   // в том числе подгружаем сохраненные значения элементов с флешки
+    configure("/config.json");
+    iotScen.loadScenario("/scenario.txt");
+    safeStartConfigured();
+    // создаем событие завершения конфигурирования для возможности
+    // выполнения блока кода при загрузке
+    createItemFromNet("onStart", "1", 1);
+    if (reconfigureClient >= 0) sendStringToWs("errors", errorsHeapJson, reconfigureClient);
+    reconfigureClient = -1;
+}
+
 void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
     switch (type) {
         case WStype_ERROR: {
-            Serial.printf("[%u] Error!\n", num);
+            Serial.printf_P(PSTR("[%u] Error!\n"), num);
         } break;
 
         case WStype_DISCONNECTED: {
             if (num < WEBSOCKETS_CLIENT_MAX) {
                 wsClientAuthenticated[num] = false;
                 ws_clients[num] = -1;
+                wsSenderReset(num);
             }
-            Serial.printf("[%u] Disconnected!\n", num);
+            Serial.printf_P(PSTR("[%u] Disconnected!\n"), num);
             standWebSocket.disconnect(num);
         } break;
 
         case WStype_CONNECTED: {
             if (num < WEBSOCKETS_CLIENT_MAX) wsClientAuthenticated[num] = false;
+            wsSenderReset(num);
             wsClientAlive(num);  // иначе новому клиенту достанется счётчик прежнего и его сразу отключит
             // IPAddress ip = standWebSocket.remoteIP(num);
-            SerialPrint("i", "WS " + String(num), "WS client connected");
-            if (num >= 3) {
-                SerialPrint("E", "WS", "Too many clients, connection closed!!!");
+            SerialPrint("i", "WS " + String(num), F("WS client connected"));
+            if (num >= WS_PAGES_MAX) {
+                // Каждая страница занимает память платы. Лишней отвечаем, что мест нет, остальные продолжают работать.
+                // Место освободится, как только одну из страниц закроют или свернут
+                SerialPrint("E", "WS", F("Too many clients, new one rejected"));
                 jsonWriteInt(errorsHeapJson, "wse1", 1);
-                standWebSocket.close();
-                standWebSocketsInit();
+                standWebSocket.sendTXT(num, "/full|");
+                disconnectWSClient(num);
             }
             // Serial.printf("[%u] Connected from %d.%d.%d.%d url: %s\n", num, ip[0],
             // ip[1], ip[2], ip[3], payload); standWebSocket.sendTXT(num,
@@ -177,6 +141,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             size_t maxAllowedHeaderSize = 15;  // максимальное количество символов заголовка
             size_t headerLenth = 0;
             String headerStr;
+            heapStat();  // в памяти лежит всё сообщение целиком
             for (size_t i = 0; i <= maxAllowedHeaderSize && i < length; i++) {  // у пустого сообщения payload == nullptr
                 headerLenth++;
                 char s = (char)payload[i];
@@ -187,7 +152,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 }
             }
             if (!endOfHeaderFound) {
-                SerialPrint("E", "WS " + String(num), "Package without header");
+                SerialPrint("E", "WS " + String(num), F("Package without header"));
             }
 
             //----------------------------------------------------------------------//
@@ -198,8 +163,8 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                            headerStr == "/params|" || headerStr == "/charts|" || headerStr == "/control|" ||
                            headerStr == "/devlist|" || headerStr == "/auth|";
             if (!openCmd && !wsClientAllowed(num)) {
-                standWebSocket.sendTXT(num, "/authreq|");
-                SerialPrint("E", "WS " + String(num), "Access denied: " + headerStr);
+                sendTextToWs(num, F("/authreq|"));
+                SerialPrint("E", "WS " + String(num), String(F("Access denied: ")) + headerStr);
                 break;
             }
 
@@ -216,21 +181,21 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 }
                 if (ok && num < WEBSOCKETS_CLIENT_MAX) {
                     wsClientAuthenticated[num] = true;
-                    standWebSocket.sendTXT(num, "/authok|");
-                    SerialPrint("i", "WS " + String(num), "WebSocket client authenticated");
+                    sendTextToWs(num, F("/authok|"));
+                    SerialPrint("i", "WS " + String(num), F("WebSocket client authenticated"));
                 } else {
-                    standWebSocket.sendTXT(num, "/authfail|");
-                    SerialPrint("E", "WS " + String(num), "WebSocket authentication failed");
+                    sendTextToWs(num, F("/authfail|"));
+                    SerialPrint("E", "WS " + String(num), F("WebSocket authentication failed"));
                 }
             }
 
             if (headerStr == "/pi|") {
-                standWebSocket.sendTXT(num, "/po|");
-                Serial.printf("Ping client: %u\n", num);
+                sendTextToWs(num, F("/po|"));
+                Serial.printf_P(PSTR("Ping client: %u\n"), num);
             }
             // публикация всех виджетов
             if (headerStr == "/|") {
-                sendFileToWsByFrames("/layout.json", "layout", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/layout.json"), "layout", "", num, WEB_SOCKETS_FRAME_SIZE);
             }
 
             if (headerStr == "/params|") {
@@ -238,7 +203,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 // значения уходят сообщениями примерно по 1 КБ, большая строка со всеми значениями не собирается
                 sendAllParams(num);
                 // сигнал приложению: все значения отправлены, можно запрашивать графики
-                standWebSocket.sendTXT(num, "/parend|");
+                sendTextToWs(num, F("/parend|"));
 
                 // генерация события подключения в модулях
                 for (std::list<IoTItem*>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
@@ -268,30 +233,28 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 
             // отвечаем данными на запрос страницы
             if (headerStr == "/config|") {
-                sendFileToWsByFrames("/items.json", "itemsj", "", num, WEB_SOCKETS_FRAME_SIZE);
-                sendFileToWsByFrames("/widgets.json", "widget", "", num, WEB_SOCKETS_FRAME_SIZE);
-                sendFileToWsByFrames("/config.json", "config", "", num, WEB_SOCKETS_FRAME_SIZE);
-                sendFileToWsByFrames("/scenario.txt", "scenar", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/items.json"), "itemsj", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/widgets.json"), "widget", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/config.json"), "config", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/scenario.txt"), "scenar", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendStringToWs("errors", errorsHeapJson, num);
                 sendStringToWs("settin", settingsFlashJson, num);
             }
 
             // обработка кнопки сохранить
             if (headerStr == "/gifnoc|") {
-                writeFileUint8tByFrames("config.json", payload, length, headerLenth, 256);
+                replySaved(num, F("config"), writeFileUint8tByFrames(F("config.json"), payload, length, headerLenth, 256));
             }
             if (headerStr == "/tuoyal|") {
-                writeFileUint8tByFrames("layout.json", payload, length, headerLenth, 256);
+                replySaved(num, F("layout"), writeFileUint8tByFrames(F("layout.json"), payload, length, headerLenth, 256));
             }
             if (headerStr == "/oiranecs|") {
-                writeFileUint8tByFrames("scenario.txt", payload, length, headerLenth, 256);
-                saveValuesNow();    // ниже значения будут заново прочитаны с флешки
-                clearConfigure();
-                globalVarsSync();   // в том числе подгружаем сохраненные значения элементов с флешки
-                configure("/config.json");
-                iotScen.loadScenario("/scenario.txt");
-                // создаем событие завершения конфигурирования для возможности
-                // выполнения блока кода при загрузке
-                createItemFromNet("onStart", "1", 1);
+                replySaved(num, F("scenario"), writeFileUint8tByFrames(F("scenario.txt"), payload, length, headerLenth, 256));
+            }
+            // /apply| - применить config.json и scenario.txt, уже загруженные через /edit: большой файл в сообщение WebSocket не помещается
+            if (headerStr == "/oiranecs|" || headerStr == "/apply|") {
+                reconfigureAsked = true;
+                reconfigureClient = num;
             }
 
             //----------------------------------------------------------------------//
@@ -300,8 +263,9 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 
             // отвечаем данными на запрос страницы
             if (headerStr == "/connection|") {
-                sendFileToWsByFrames("/widgets.json", "widget", "", num, WEB_SOCKETS_FRAME_SIZE);
-                sendFileToWsByFrames("/config.json", "config", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/widgets.json"), "widget", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/config.json"), "config", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/scenario.txt"), "scenar", "", num, WEB_SOCKETS_FRAME_SIZE);  // для резервной копии
                 sendStringToWs("settin", settingsFlashJson, num);
 #ifdef WIFI_ASYNC                
                 ssidListHeapJson = "{}";
@@ -316,14 +280,25 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 
             // обработка кнопки сохранить settings.json
             if (headerStr == "/sgnittes|") {
+                // испорченные или слишком большие настройки плата после перезагрузки не прочитает и останется без сети
+                if (!settingsValid((const char*)payload + headerLenth, length - headerLenth)) {
+                    SerialPrint("E", "WS", F("wrong settings, not saved"));
+                    replySaved(num, F("settings"), false);
+                    break;
+                }
                 writeUint8tToString(payload, length, headerLenth, settingsFlashJson);
-                writeFileUint8tByFrames("settings.json", payload, length, headerLenth, 256);
+                sysConfigRefresh();
+                replySaved(num, F("settings"), writeFileUint8tByFrames(F("settings.json"), payload, length, headerLenth, 256));
                 sendStringToWs("errors", errorsHeapJson, num);
                 // если не было создано приема данных по udp - то создадим его
                 addThisDeviceToList();
+#ifdef WIFI_BACKGROUND
+                wifiSettingsChanged();
+#endif
 #ifdef WIFI_ASYNC                
                 settingsFlashJson = readFile(F("settings.json"), 4096);
                 settingsFlashJson.replace("\r\n", "");
+                sysConfigRefresh();
                 Serial.println(settingsFlashJson);
                 WiFiUtilsItit();
 #endif                
@@ -343,7 +318,10 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             // запуск асинхронного сканирования wifi сетей при нажатии выпадающего
             // списка
             if (headerStr == "/scan|") {
-#ifndef WIFI_ASYNC
+#if defined(WIFI_BACKGROUND)
+                sendStringToWs("ssidli", ssidListHeapJson, num);
+                wifiRequestScan();
+#elif !defined(WIFI_ASYNC)
                 std::vector<String> jArray;
                 jsonReadArray(settingsFlashJson, "routerssid", jArray);
                 RouterFind(jArray);
@@ -380,7 +358,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 
             // сохраняем данные листа
             if (headerStr == "/tsil|") {
-                writeFileUint8tByFrames("devlist.json", payload, length, headerLenth, 256);
+                writeFileUint8tByFrames(F("devlist.json"), payload, length, headerLenth, 256);
             }
 
             //----------------------------------------------------------------------//
@@ -417,14 +395,14 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                     #ifdef LIBRETINY
                     SerialPrint("i", F("Time"), "Время установлено из браузера: ");     
                     #else 
-                    SerialPrint("i", F("Time"), "Время установлено из браузера: " + String(unixTime));  
+                    SerialPrint("i", F("Time"), String(F("Время установлено из браузера: ")) + String(unixTime));  
                     #endif          
                 } else {
                     #ifdef LIBRETINY
                     //Serial.printf("Ошибка установки времени: %ld\n", unixTime);
                     SerialPrint("i", F("=>WS"), "Ошибка установки времени: ");
                     #else
-                    SerialPrint("i", F("=>WS"), "Ошибка установки времени: " + String(unixTime));
+                    SerialPrint("i", F("=>WS"), String(F("Ошибка установки времени: ")) + String(unixTime));
                     #endif
                 }
                 // timeval tv2{0, 0};
@@ -443,8 +421,8 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             if (headerStr == "/dev|") {
                 sendStringToWs("errors", errorsHeapJson, num);
                 sendStringToWs("settin", settingsFlashJson, num);
-                sendFileToWsByFrames("/config.json", "config", "", num, WEB_SOCKETS_FRAME_SIZE);
-                sendFileToWsByFrames("/items.json", "itemsj", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/config.json"), "config", "", num, WEB_SOCKETS_FRAME_SIZE);
+                sendFileToWsByFrames(F("/items.json"), "itemsj", "", num, WEB_SOCKETS_FRAME_SIZE);
                 // sendFileToWsByFrames("/layout.json", "layout", "", num,
                 // WEB_SOCKETS_FRAME_SIZE);
             }
@@ -455,11 +433,11 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             if (headerStr == "/profile|") {
                 // для версии 451 отдаем myProfile.json
                 sendFileToWsByFrames("/ota.json", "otaupd", "", num, WEB_SOCKETS_FRAME_SIZE);
-                if (FileFS.exists("/myProfile.json")) {
-                    sendFileToWsByFrames("/myProfile.json", "prfile", "", num, WEB_SOCKETS_FRAME_SIZE);
+                if (FileFS.exists(F("/myProfile.json"))) {
+                    sendFileToWsByFrames(F("/myProfile.json"), "prfile", "", num, WEB_SOCKETS_FRAME_SIZE);
                     // для версии 452 и более отдаем flashProfile.json
-                } else if (FileFS.exists("/flashProfile.json")) {
-                    sendFileToWsByFrames("/flashProfile.json", "prfile", "", num, WEB_SOCKETS_FRAME_SIZE);
+                } else if (FileFS.exists(F("/flashProfile.json"))) {
+                    sendFileToWsByFrames(F("/flashProfile.json"), "prfile", "", num, WEB_SOCKETS_FRAME_SIZE);
                 }
             }
 
@@ -475,7 +453,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             // команда перезагрузки esp
             if (headerStr == "/reboot|") {
                 saveValuesNow();
-                ESP.restart();
+                restartEsp();
             }
 
             // команда очистки всех логов esp
@@ -485,23 +463,22 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 
             // команда обновления прошивки esp
             if (headerStr == "/update|") {
-                String path;
-                writeUint8tToString(payload, length, headerLenth, path);
-                upgrade_firmware(3, path);
+                writeUint8tToString(payload, length, headerLenth, upgradePath);
+                upgradeAsked = true;
             }
 
             // Прием команд control c dashboard
             if (headerStr == "/control|") {
                 String msg;
                 writeUint8tToString(payload, length, headerLenth, msg);
-                String key = selectFromMarkerToMarker(msg, "/", 0);
-                String value = selectFromMarkerToMarker(msg, "/", 1);
-                generateOrder(key, value);
-                SerialPrint("i", F("=>WS"), "Msg from svelte web, WS No: " + String(num) + ", msg: " + msg);
+                // в самом значении тоже может быть "/"
+                int slash = msg.indexOf('/');
+                if (slash > 0) generateOrder(msg.substring(0, slash), msg.substring(slash + 1));
+                SerialPrint("i", F("=>WS"), String(F("Msg from svelte web, WS No: ")) + String(num) + ", msg: " + msg);
             }
 
             if (headerStr == "/tst|") {
-                standWebSocket.sendTXT(num, "/tstr|");
+                sendTextToWs(num, F("/tstr|"));
             }
 
             // получаем команду посланную из модуля
@@ -514,7 +491,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 jsonRead(json, "key", key);
                 jsonRead(json, "value", value);
 
-                SerialPrint("i", F("=>WS"), "Msg from module, id: " + id);
+                SerialPrint("i", F("=>WS"), String(F("Msg from module, id: ")) + id);
 
                 for (std::list<IoTItem*>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
                     if ((*it)->getID() == id) {
@@ -523,32 +500,33 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 }
             }
 
+            heapStat(F("веб-сокет "), headerStr);
         } break;
 
         case WStype_BIN: {
-            Serial.printf("[%u] get binary length: %u\n", num, length);
+            Serial.printf_P(PSTR("[%u] get binary length: %u\n"), num, length);
             // hexdump(payload, length);
             // standWebSocket.sendBIN(num, payload, length);
         } break;
 
         case WStype_FRAGMENT_TEXT_START: {
-            Serial.printf("[%u] fragment test start: %u\n", num, length);
+            Serial.printf_P(PSTR("[%u] fragment test start: %u\n"), num, length);
         } break;
 
         case WStype_FRAGMENT_BIN_START: {
-            Serial.printf("[%u] fragment bin start: %u\n", num, length);
+            Serial.printf_P(PSTR("[%u] fragment bin start: %u\n"), num, length);
         } break;
 
         case WStype_FRAGMENT: {
-            Serial.printf("[%u] fragment: %u\n", num, length);
+            Serial.printf_P(PSTR("[%u] fragment: %u\n"), num, length);
         } break;
 
         case WStype_FRAGMENT_FIN: {
-            Serial.printf("[%u] fragment finish: %u\n", num, length);
+            Serial.printf_P(PSTR("[%u] fragment finish: %u\n"), num, length);
         } break;
 
         case WStype_PING: {
-            Serial.printf("[%u] ping: %u\n", num, length);
+            Serial.printf_P(PSTR("[%u] ping: %u\n"), num, length);
         } break;
 
         case WStype_PONG: {
@@ -556,23 +534,9 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
         } break;
 
         default: {
-            Serial.printf("[%u] not recognized: %u\n", num, length);
+            Serial.printf_P(PSTR("[%u] not recognized: %u\n"), num, length);
         } break;
     }
-}
-
-// публикация статус сообщений в ws (недостаток в том что делаем бродкаст всем
-// клиентам поднятым в свелте!!!)
-void publishStatusWs(const String& topic, const String& data) {
-    if (!getNumWSClients()) return;  // страницы не открыты, сообщение собирать незачем
-    String json;
-    json.reserve(data.length() + mqttRootDevice.length() + topic.length() + 32);
-    json += F("{\"status\":");
-    jsonAppendString(json, data);
-    json += F(",\"topic\":");
-    jsonAppendString(json, mqttRootDevice + "/" + topic);
-    json += '}';
-    sendCharsToWs("status", json.c_str(), json.length(), -1);
 }
 
 // публикация дополнительных json сообщений в ws
@@ -588,7 +552,7 @@ void periodicWsSend() {
     sendStringToWs("ssidli", ssidListHeapJson, -1);
     sendStringToWs("errors", errorsHeapJson, -1);
     // отправляем переодичестки только в авто режиме
-    if (jsonReadInt(settingsFlashJson, F("udps")) != 0) {
+    if (sysConfig.udps != 0) {
         sendStringToWs("devlis", devListHeapJson, -1);
     }
 }
@@ -596,10 +560,10 @@ void periodicWsSend() {
 #ifdef ESP32
 void hexdump(const void* mem, uint32_t len, uint8_t cols = 16) {
     const uint8_t* src = (const uint8_t*)mem;
-    Serial.printf("\n[HEXDUMP] Address: 0x%08X len: 0x%X (%d)", (ptrdiff_t)src, len, len);
+    Serial.printf_P(PSTR("\n[HEXDUMP] Address: 0x%08X len: 0x%X (%d)"), (ptrdiff_t)src, len, len);
     for (uint32_t i = 0; i < len; i++) {
         if (i % cols == 0) {
-            Serial.printf("\n[0x%08X] 0x%08X: ", (ptrdiff_t)src, i);
+            Serial.printf_P(PSTR("\n[0x%08X] 0x%08X: "), (ptrdiff_t)src, i);
         }
         Serial.printf("%02X ", *src);
         src++;
@@ -609,180 +573,16 @@ void hexdump(const void* mem, uint32_t len, uint8_t cols = 16) {
 #endif
 #endif
 
-void sendFileToWsByFrames(const String& filename, const String& header, const String& json, int client_id, size_t frameSize) {
-    if (header.length() != 6) {
-        SerialPrint("E", "FS", F("wrong header size"));
-        return;
-    }
-
-    auto path = filepath(filename);
-    auto file = FileFS.open(path, "r");
-    //SerialPrint("I", "sendFileToWsByFrames", ("reed file: ")+ path);
-    if (!file) {
-        SerialPrint("E", "FS", F("reed file error"));
-        return;
-    }
-
-    size_t totalSize = file.size();
-    // Serial.println("Send file '" + String(filename) + "', file size: " +
-    // String(totalSize));
-
-    char buf[32];
-    sprintf(buf, "%04d", json.length() + 12);
-    String data = header + "|" + String(buf) + "|" + json;
-
-    size_t headerSize = data.length();
-    auto frameBuf = new uint8_t[frameSize];
-    size_t maxPayloadSize = frameSize - headerSize;
-    uint8_t* payloadBuf = nullptr;
-
-    int i = 0;
-    while (file.available()) {
-        if (i == 0) {
-            data.toCharArray((char*)frameBuf, frameSize);
-            payloadBuf = &frameBuf[headerSize];
-        } else {
-            maxPayloadSize = frameSize;
-            headerSize = 0;
-            payloadBuf = &frameBuf[0];
-        }
-
-        size_t payloadSize = file.read(payloadBuf, maxPayloadSize);
-        if (payloadSize) {
-            size_t size = headerSize + payloadSize;
-
-            // последний кадр определяем по концу файла: размер данных может быть точно кратен frameSize
-            bool fin = !file.available();
-
-            bool continuation = false;
-            if (i == 0) {
-                continuation = false;
-            } else {
-                continuation = true;
-            }
-
-//             Serial.println(String(i) + ") " + "ws: " + String(client_id) + " fr sz: " 
-//             + String(size) + " fin: " + String(fin) + " cnt: " +
-//             String(continuation));
-#ifdef ASYNC_WEB_SOCKETS
-            if (client_id == -1) {
-                //ws.broadcastBIN(frameBuf, size, fin, continuation);
-                ws.binaryAll(frameBuf, size);
-            } else {
-                //ws.sendBIN(client_id, frameBuf, size, fin, continuation);
-                ws.binary(client_id,frameBuf, size);
-            }
-#elif defined (STANDARD_WEB_SOCKETS)
-            if (client_id == -1) {
-                standWebSocket.broadcastBIN(frameBuf, size, fin, continuation);
-
-            } else {
-                // клиент пропал: остальные кадры файла отправлять некому
-                if (!standWebSocket.sendBIN(client_id, frameBuf, size, fin, continuation)) break;
-            }
-#endif
-        }
-        i++;
-    }
-    payloadBuf = &frameBuf[0];
-    delete[] payloadBuf;
-    file.close();
-}
-
-void sendStringToWs(const String& header, String& payload, int client_id) {
-#ifdef LIBRETINY    
-    if (/* (!getNumAPClients() && !isNetworkActive())  || */ !getNumWSClients()) {
-#else
-    if ( (!getNumAPClients() && !isNetworkActive())  ||  !getNumWSClients()) {
-#endif        
-      //  SerialPrint("E", "sendStringToWs", "getNumAPClients: " + String(getNumAPClients()) + "isNetworkActive: " + String(isNetworkActive() + "getNumWSClients: " + String(getNumWSClients())));
-        // standWebSocket.disconnect(); // это и ниже надо сделать при -
-        // standWebSocket.close();      // - отключении AP И WiFi(STA), надо менять ядро WiFi. Сейчас не закрывается сессия клиента при пропаже AP И WiFi(STA)
-        return;
-    }
-
-    if (header.length() != 6) {
-        SerialPrint("E", "FS", F("wrong header size"));
-        return;
-    }
-
-    String msg = header + "|0012|" + payload;
-    size_t totalSize = msg.length();
-   // SerialPrint("E", "sendStringToWs", msg);
-    const char* dataArray = msg.c_str();  // без копии и без массива на стеке
-#ifdef ASYNC_WEB_SOCKETS
-    if (client_id == -1) {
-        ws.binaryAll((uint8_t*)dataArray, totalSize);
-    } else {
-        ws.binary(client_id, (uint8_t*)dataArray, totalSize);
-    }
-#elif defined (STANDARD_WEB_SOCKETS)
-    if (client_id == -1) {
-        standWebSocket.broadcastBIN((uint8_t*)dataArray, totalSize);
-    } else {
-        standWebSocket.sendBIN(client_id, (uint8_t*)dataArray, totalSize);
-    }
-#endif
-}
-
-// Отправка кадра "заголовок|0012|данные" без создания временных String и без больших буферов на стеке.
-// Малые сообщения собираются в буфере на стеке, большие - во временном буфере в куче.
-void sendCharsToWs(const char* header, const char* payload, size_t plen, int client_id) {
-#ifdef LIBRETINY
-    if (!getNumWSClients()) {
-#else
-    if ((!getNumAPClients() && !isNetworkActive()) || !getNumWSClients()) {
-#endif
-        return;
-    }
-
-    if (strlen(header) != 6) {
-        SerialPrint("E", "FS", F("wrong header size"));
-        return;
-    }
-
-    const size_t totalSize = 12 + plen;
-    uint8_t smallBuf[128];
-    uint8_t* frame = (totalSize <= sizeof(smallBuf)) ? smallBuf : (uint8_t*)malloc(totalSize);
-    if (!frame) {
-        SerialPrint("E", "WS", F("no memory for frame"));
-        return;
-    }
-    memcpy(frame, header, 6);
-    memcpy(frame + 6, "|0012|", 6);
-    memcpy(frame + 12, payload, plen);
-#ifdef ASYNC_WEB_SOCKETS
-    if (client_id == -1) {
-        ws.binaryAll(frame, totalSize);
-    } else {
-        ws.binary(client_id, frame, totalSize);
-    }
-#elif defined (STANDARD_WEB_SOCKETS)
-    if (client_id == -1) {
-        standWebSocket.broadcastBIN(frame, totalSize);
-    } else {
-        standWebSocket.sendBIN(client_id, frame, totalSize);
-    }
-#endif
-    if (frame != smallBuf) free(frame);
-}
-
-void disconnectWSClient(uint8_t client_id)
-{
-    standWebSocket.disconnect(client_id);
-    Serial.printf("[WS] Client %u -disconnected\n", client_id);
-}
-
 void sendDeviceList(uint8_t num)
 {
-    if (jsonReadInt(settingsFlashJson, F("udps")) != 0) {
+    if (sysConfig.udps != 0) {
         // если включен автопоиск то отдаем список из оперативной памяти
         SerialPrint("i", "FS", "heap list");
         sendStringToWs("devlis", devListHeapJson, num);
     } else {
         // если выключен автопоиск то отдаем список из флешь памяти
-        sendFileToWsByFrames("/devlist.json", "devlis", "", num, WEB_SOCKETS_FRAME_SIZE);
-        SerialPrint("i", "FS", "flash list");
+        sendFileToWsByFrames(F("/devlist.json"), "devlis", "", num, WEB_SOCKETS_FRAME_SIZE);
+        SerialPrint("i", "FS", F("flash list"));
     }
 }
 #ifdef ASYNC_WEB_SOCKETS

@@ -9,6 +9,12 @@
 
 // признак ошибки времени проверяется каждую секунду, а json переписываем только при его изменении
 static void setTimeError(int state) {
+    // раз в минуту сверяемся с json: поле мог изменить веб-интерфейс
+    static int last = -1;
+    static uint8_t skipped = 0;
+    if (state == last && ++skipped < 60) return;
+    last = state;
+    skipped = 0;
     int current = -1;
     if (jsonRead(errorsHeapJson, F("tme1"), current, false) && current == state) return;
     jsonWriteInt(errorsHeapJson, F("tme1"), state);
@@ -21,6 +27,12 @@ void ntpInit() {
         TIME, 1000, [&](void*) {
             unixTime = getSystemTime();
             //SerialPrint("I", F("NTP"), "TIME " + String(unixTime));
+            // Время после перезагрузки взято из памяти RTC, при появлении сети его нужно сверить с сервером
+            static bool checked = false;
+            if (!checked && timeRestored() && isNetworkActive()) {
+                checked = true;
+                synchTime();
+            }
             if (unixTime < MIN_DATETIME) {
                 isTimeSynch = false;
                 // SerialPrint("E", "NTP", "Time not synched");
@@ -48,7 +60,7 @@ void ntpInit() {
 
             unixTimeShort = unixTime - START_DATETIME;
             setTimeError(0);
-            breakEpochToTime(unixTime + jsonReadInt(settingsFlashJson, F("timezone")) * 60 * 60, _time_local);
+            breakEpochToTime(unixTime + sysConfig.timezone * 60 * 60, _time_local);
             breakEpochToTime(unixTime, _time_utc);
             isTimeSynch = true;
             String timenow = getTimeLocal_hhmm();
@@ -73,10 +85,15 @@ void synchTime() {
     static String ntpServer;
     String name = jsonReadStr(settingsFlashJson, F("ntp"), false);
     name.trim();
-    if (name == "" || name == "null") name = "pool.ntp.org";
+    if (name == "" || name == "null") name = F("pool.ntp.org");
     if (ntpServer != name) ntpServer = name;
 
-    // сервер из настроек первый, остальные запасные
+    // Сервер из настроек первый, остальные запасные. Роутеры часто сами отвечают на запросы времени,
+    // и тогда часы идут верно даже без интернета
+    static String router;
+    if (isNetworkActive()) router = WiFi.gatewayIP().toString();
+    const char* second = router.length() > 7 ? router.c_str() : "pool.ntp.org";
+    const char* third = ntpServer == "ru.pool.ntp.org" ? "pool.ntp.org" : "ru.pool.ntp.org";
 #if defined LIBRETINY
     // force resync
     if (sntp_enabled()) {
@@ -84,11 +101,11 @@ void synchTime() {
     }
     sntp_setoperatingmode(SNTP_OPMODE_POLL);
     sntp_setservername(0, ntpServer.c_str());
-    sntp_setservername(1, "pool.ntp.org");
-    sntp_setservername(2, "ru.pool.ntp.org");
+    sntp_setservername(1, second);
+    sntp_setservername(2, third);
     sntp_init();
 #else
-    configTime(0, 0, ntpServer.c_str(), "pool.ntp.org", "ru.pool.ntp.org");
+    configTime(0, 0, ntpServer.c_str(), second, third);
 #endif
 }
 
@@ -112,7 +129,7 @@ bool onDayChange() {
 }
 
 unsigned long gmtTimeToLocal(unsigned long gmtTimestamp) {
-    return gmtTimestamp + (jsonReadInt(settingsFlashJson, F("timezone")) * 60 * 60);
+    return gmtTimestamp + (sysConfig.timezone * 60 * 60);
 }
 
 time_t getSystemTime() {

@@ -102,6 +102,12 @@ WEB_SOCKETS_FRAME_SIZE создан для того что бы не загру�
 #define MQTT_RECONNECT_MAX_TICKS 15
 // значения элементов с needSave пишутся на flash не чаще этого интервала, мс
 #define VALUES_SAVE_INTERVAL_MS 10000UL
+// настройки больше этого размера плата при включении не прочитает
+#define SETTINGS_MAX_SIZE 4096
+// сколько страниц могут быть подключены к плате одновременно, каждая занимает память
+#define WS_PAGES_MAX 3
+// неизменившееся значение элемента повторно отправляется в MQTT и веб-интерфейс не чаще этого интервала, мс
+#define STATUS_RESEND_INTERVAL_MS 300000UL
 
 #define TELEMETRY_UPDATE_INTERVAL_MIN 60
 
@@ -118,6 +124,11 @@ WEB_SOCKETS_FRAME_SIZE создан для того что бы не загру�
 
 #if defined(ESP32) && !defined(esp32_wifirep)
 #define WIFI_ASYNC
+#endif
+
+// подключение к Wi-Fi идёт в фоне и не останавливает loop() (src/utils/WiFiBackground.cpp)
+#if defined(ESP8266)
+#define WIFI_BACKGROUND
 #endif
 
 // задачи таскера

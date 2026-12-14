@@ -59,6 +59,7 @@ class IoTItem {
     int getIntFromNet();
     virtual String getValue();
     long getInterval();
+    uint32_t getAge() const { return (millis() - _valueAt) / 1000; }  // сколько секунд назад пришло последнее значение, без ошибок
     bool isGlobal();
     
     void sendSubWidgetsValues(String& id, String& json);
@@ -110,6 +111,7 @@ class IoTItem {
     virtual void onMqttWsAppConnectEvent();
     virtual void onModuleOrder(String& key, String& value);
     virtual void onTrackingValue(IoTItem* item);  // момент, когда ядро заметило изменение отслеживаемого значения
+    virtual void onSaveValues() {}  // сейчас значения будут записаны на flash (перед перезагрузкой и сменой конфигурации)
 
     // для обновления экрана Nextion из телеграм
     virtual void uploadNextionTlgrm(String &url);
@@ -121,7 +123,15 @@ class IoTItem {
     virtual void clearHistory();
     virtual void setTodayDate();
 
+    void forgetSentStatus() { _sentAt = 0; }  // следующее значение отправить в MQTT и WS, даже если оно не изменилось
+
     bool isTracking(IoTItem* item);    // проверка на отслеживание
+
+   private:
+    // последнее отправленное в MQTT и WS значение (хэш) и время отправки, 0 - не отправлялось
+    uint32_t _sentHash = 0;
+    unsigned long _sentAt = 0;
+    unsigned long _valueAt = 0;  // когда пришло последнее значение, 0 - ещё не приходило, считаем от запуска
 
    protected:
     bool _needSave = false;  // признак необходимости сохранять и загружать значение элемента на flash

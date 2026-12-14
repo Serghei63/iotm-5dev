@@ -1,4 +1,5 @@
 #include "Global.h"
+#include "MqttClient.h"
 #include "classes/IoTDiscovery.h"
 
 IoTDiscovery::IoTDiscovery(const String &parameters) : IoTItem(parameters)
@@ -20,12 +21,7 @@ void IoTDiscovery::mqttSubscribeDiscovery(){}
 
 boolean IoTDiscovery::publishRetain(const String &topic, const String &data)
 {
-    if (mqtt.beginPublish(topic.c_str(), data.length(), true))
-    {
-        mqtt.print(data);
-        return mqtt.endPublish();
-    }
-    return false;
+    return publish(topic, data, true);
 }
 
 IoTDiscovery::~IoTDiscovery() {}

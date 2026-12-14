@@ -15,8 +15,9 @@ void stInit() {
 }
 
 void updateDeviceStatus() {
+    if (!sysConfig.stat) return;  // выключено в настройках
     String ret;
-    String serverIP = "http://iotmanager.org";
+    String serverIP = F("http://iotmanager.org");
     // jsonRead(settingsFlashJson, F("serverip"), serverIP);
     String url = serverIP + F("/projects/esprebootstat.php");
     // SerialPrint("i", "Stat", "url " + url);
@@ -24,12 +25,12 @@ void updateDeviceStatus() {
         WiFiClient client;
         HTTPClient http;
         http.begin(client, url);
-        http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+        http.addHeader(F("Content-Type"), F("application/x-www-form-urlencoded"));
         String httpRequestData = "idesp=" + getChipId() +
                                  "&nameesp=" + jsonReadStr(settingsFlashJson, F("name")) +
-                                 "&firmwarename=" + String(FIRMWARE_NAME) +
-                                 "&firmwarever=" + String(FIRMWARE_VERSION) +
-                                 "&rebootreason=" + ESP_getResetReason() +
+                                 F("&firmwarename=") + String(FIRMWARE_NAME) +
+                                 F("&firmwarever=") + String(FIRMWARE_VERSION) +
+                                 F("&rebootreason=") + ESP_getResetReason() +
                                  "&uptime=" + jsonReadStr(errorsHeapJson, F("upt"));
         int httpResponseCode = http.POST(httpRequestData);
 
@@ -48,5 +49,6 @@ void updateDeviceStatus() {
         }
         http.end();
     }
-    SerialPrint("i", "Stat", "Update device data: " + ret);
+    SerialPrint("i", "Stat", String(F("Update device data: ")) + ret);
+    loopStatPart(F("статистика"));
 }

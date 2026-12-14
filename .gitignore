@@ -1,2 +1,7 @@
 .pio
 .vscode
+__pycache__
+*.bak
+device_backups
+/firmware
+/configs

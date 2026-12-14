@@ -51,8 +51,7 @@ extern void globalVarsSync();
 // extern String getParamsJson();
 
 extern void syncSettingsFlashJson();
-void resetSettingsFlashByPanic();
-extern void syncValuesFlashJson();
+extern void syncValuesFlashJson();   // записать значения элементов, если они отличаются от уже записанных
 extern void saveValuesNow();       // записать несохранённые значения сразу, вызывать перед перезагрузкой
 extern void saveValuesByTimer();   // записать несохранённые значения, но не чаще VALUES_SAVE_INTERVAL_MS
 

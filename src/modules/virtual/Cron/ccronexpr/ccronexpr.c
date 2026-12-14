@@ -31,6 +31,14 @@
 
 #include "ccronexpr.h"
 
+// Тексты ошибок: на ESP8266 обычные строки занимают оперативную память, поэтому они во flash. Выводить через FPSTR()
+#if defined(ESP8266)
+#include <pgmspace.h>
+#define CRON_ERR(text) PSTR(text)
+#else
+#define CRON_ERR(text) (text)
+#endif
+
 #define CRON_MAX_SECONDS 60
 #define CRON_MAX_MINUTES 60
 #define CRON_MAX_HOURS 24
@@ -734,7 +742,7 @@ static unsigned int* get_range(char* field, unsigned int min, unsigned int max, 
         int err = 0;
         unsigned int val = parse_uint(field, &err);
         if (err) {
-            *error = "Unsigned integer parse error 1";
+            *error = CRON_ERR("Unsigned integer parse error 1");
             goto return_error;
         }
 
@@ -743,31 +751,31 @@ static unsigned int* get_range(char* field, unsigned int min, unsigned int max, 
     } else {
         parts = split_str(field, '-', &len);
         if (2 != len) {
-            *error = "Specified range requires two fields";
+            *error = CRON_ERR("Specified range requires two fields");
             goto return_error;
         }
         int err = 0;
         res[0] = parse_uint(parts[0], &err);
         if (err) {
-            *error = "Unsigned integer parse error 2";
+            *error = CRON_ERR("Unsigned integer parse error 2");
             goto return_error;
         }
         res[1] = parse_uint(parts[1], &err);
         if (err) {
-            *error = "Unsigned integer parse error 3";
+            *error = CRON_ERR("Unsigned integer parse error 3");
             goto return_error;
         }
     }
     if (res[0] >= max || res[1] >= max) {
-        *error = "Specified range exceeds maximum";
+        *error = CRON_ERR("Specified range exceeds maximum");
         goto return_error;
     }
     if (res[0] < min || res[1] < min) {
-        *error = "Specified range is less than minimum";
+        *error = CRON_ERR("Specified range is less than minimum");
         goto return_error;
     }
     if (res[0] > res[1]) {
-        *error = "Specified range start exceeds range end";
+        *error = CRON_ERR("Specified range start exceeds range end");
         goto return_error;
     }
 
@@ -791,7 +799,7 @@ static void set_number_hits(const char* value, uint8_t* target, unsigned int min
 
     char** fields = split_str(value, ',', &len);
     if (!fields) {
-        *error = "Comma split error";
+        *error = CRON_ERR("Comma split error");
         goto return_result;
     }
 
@@ -819,7 +827,7 @@ static void set_number_hits(const char* value, uint8_t* target, unsigned int min
             size_t len2 = 0;
             char** split = split_str(fields[i], '/', &len2);
             if (2 != len2) {
-                *error = "Incrementer must have two fields";
+                *error = CRON_ERR("Incrementer must have two fields");
                 free_splitted(split, len2);
                 goto return_result;
             }
@@ -837,13 +845,13 @@ static void set_number_hits(const char* value, uint8_t* target, unsigned int min
             int err = 0;
             unsigned int delta = parse_uint(split[1], &err);
             if (err) {
-                *error = "Unsigned integer parse error 4";
+                *error = CRON_ERR("Unsigned integer parse error 4");
                 cron_free(range);
                 free_splitted(split, len2);
                 goto return_result;
             }
             if (0 == delta) {
-                *error = "Incrementer may not be zero";
+                *error = CRON_ERR("Incrementer may not be zero");
                 cron_free(range);
                 free_splitted(split, len2);
                 goto return_result;
@@ -872,7 +880,7 @@ static void set_months(char* value, uint8_t* targ, const char** error) {
     to_upper(value);
     replaced = replace_ordinals(value, MONTHS_ARR, CRON_MONTHS_ARR_LEN);
     if (!replaced) {
-        *error = "Invalid month format";
+        *error = CRON_ERR("Invalid month format");
         return;
     }
     set_number_hits(replaced, targ, 1, max + 1, error);
@@ -897,7 +905,7 @@ static void set_days_of_week(char* field, uint8_t* targ, const char** error) {
     to_upper(field);
     replaced = replace_ordinals(field, DAYS_ARR, CRON_DAYS_ARR_LEN);
     if (!replaced) {
-        *error = "Invalid day format";
+        *error = CRON_ERR("Invalid day format");
         return;
     }
     set_number_hits(replaced, targ, 0, max + 1, error);
@@ -926,17 +934,17 @@ void cron_parse_expr(const char* expression, cron_expr* target, const char** err
     }
     *error = NULL;
     if (!expression) {
-        *error = "Invalid NULL expression";
+        *error = CRON_ERR("Invalid NULL expression");
         goto return_res;
     }
     if (!target) {
-        *error = "Invalid NULL target";
+        *error = CRON_ERR("Invalid NULL target");
         goto return_res;
     }
 
     fields = split_str(expression, ' ', &len);
     if (len != 6) {
-        *error = "Invalid number of fields, expression must consist of 6 fields";
+        *error = CRON_ERR("Invalid number of fields, expression must consist of 6 fields");
         goto return_res;
     }
     memset(target, 0, sizeof(*target));

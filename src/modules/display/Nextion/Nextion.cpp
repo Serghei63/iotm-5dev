@@ -295,6 +295,7 @@ public:
         SerialPrint("I", F("NextionUpdate"), "File received. Update Nextion...   ");
         bool result;
         ESPNexUpload nexUp(_line, _speed, (gpio_num_t)_tx, (gpio_num_t)_rx);
+        nexUp.setUpdateProgressCallback([]() { longWork(); });
         //      nexUp.setUpdateProgressCallback([]()
         //                                        { SerialPrint("I", F("NextionUpdate"), "...   "); });
 

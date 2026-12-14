@@ -499,6 +499,7 @@ public:
             if (newTimeZone != _timezone)
             {
                 jsonWriteInt_(settingsFlashJson, F("timezone"), isDST ? _summerTime : _winterTime);
+                sysConfigRefresh();
                 syncSettingsFlashJson();
                 _timezone = newTimeZone;
 

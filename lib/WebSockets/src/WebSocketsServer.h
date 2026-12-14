@@ -87,6 +87,13 @@ class WebSocketsServerCore : protected WebSockets {
 
     bool clientIsConnected(uint8_t num);
 
+    // IoTManager: отправка без ожидания медленного клиента, см. src/WsSender.cpp
+    bool clientIsReady(uint8_t num);       // рукопожатие закончено, клиенту можно отправлять данные
+#if(WEBSOCKETS_NETWORK_TYPE == NETWORK_ESP8266)
+    size_t availableForWrite(uint8_t num);    // сколько байт поместится в буфер соединения прямо сейчас
+#endif
+    void dropClient(uint8_t num);    // закрыть соединение сразу, не дожидаясь отправки оставшихся данных
+
     void enableHeartbeat(uint32_t pingInterval, uint32_t pongTimeout, uint8_t disconnectTimeoutCount);
     void disableHeartbeat();
 
@@ -138,7 +145,7 @@ class WebSocketsServerCore : protected WebSockets {
      */
     virtual void handleNonWebsocketConnection(WSclient_t * client) {
         DEBUG_WEBSOCKETS("[WS-Server][%d][handleHeader] no Websocket connection close.\n", client->num);
-        client->tcp->write(
+        client->tcp->print(WEBSOCKETS_STRING(
             "HTTP/1.1 400 Bad Request\r\n"
             "Server: arduino-WebSocket-Server\r\n"
             "Content-Type: text/plain\r\n"
@@ -146,7 +153,7 @@ class WebSocketsServerCore : protected WebSockets {
             "Connection: close\r\n"
             "Sec-WebSocket-Version: 13\r\n"
             "\r\n"
-            "This is a Websocket server only!");
+            "This is a Websocket server only!"));
         clientDisconnect(client);
     }
 
@@ -156,7 +163,7 @@ class WebSocketsServerCore : protected WebSockets {
      * @param client WSclient_t *  ptr to the client struct
      */
     virtual void handleAuthorizationFailed(WSclient_t * client) {
-        client->tcp->write(
+        client->tcp->print(WEBSOCKETS_STRING(
             "HTTP/1.1 401 Unauthorized\r\n"
             "Server: arduino-WebSocket-Server\r\n"
             "Content-Type: text/plain\r\n"
@@ -165,7 +172,7 @@ class WebSocketsServerCore : protected WebSockets {
             "Sec-WebSocket-Version: 13\r\n"
             "WWW-Authenticate: Basic realm=\"WebSocket Server\""
             "\r\n"
-            "This Websocket server requires Authorization!");
+            "This Websocket server requires Authorization!"));
         clientDisconnect(client);
     }
 

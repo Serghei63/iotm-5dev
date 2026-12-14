@@ -12,12 +12,15 @@ class IoTGpio {
         virtual int analogRead(int pin);
         virtual void analogWrite(int pin, int val);
         virtual void digitalInvert(int pin);
+        void pinOutput(int pin, uint8_t val);  // включить выход сразу с нужным уровнем
 
         int index;
         void regDriver(IoTGpio* newDriver);
         void clearDrivers();
 
     private:
-        IoTGpio* _drivers[5] = {nullptr};  //ссылки на объекты доступа к портам более 100, 200, 300, 400. Нулевой элемент используется как маркер - и возвращается nullptr при обращении
+        IoTGpio* driver(int pin);
+        bool forbidden(int pin);
+        IoTGpio* _drivers[5] = {nullptr};  //ссылки на объекты доступа к портам более 100, 200, 300, 400. Нулевой элемент не используется
 
 };

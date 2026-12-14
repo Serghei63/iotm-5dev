@@ -17,7 +17,7 @@ class Cron : public IoTItem {
     int _tzOffset = 0;  // часовой пояс, с которым посчитан _nextAlarm
     unsigned long _lastUnixTime = 0;  // unixTime на прошлом тике, для обнаружения отката часов
 
-    int getTzOffset() { return jsonReadInt(settingsFlashJson, F("timezone")); }
+    int getTzOffset() { return sysConfig.timezone; }
 
    public:
     Cron(String parameters): IoTItem(parameters) {
@@ -34,7 +34,7 @@ class Cron : public IoTItem {
             _pause = true;
             _nextAlarm = 0;
             memset(&_expr, 0, sizeof(_expr));
-            SerialPrint("E", "Cron", F("The Cron string did not apply."), _id);
+            SerialPrint("E", F("Cron"), String(F("The Cron string did not apply: ")) + FPSTR(err), _id);
         } else 
             updateNextAlarm(true);
     }

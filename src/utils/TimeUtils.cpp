@@ -36,11 +36,9 @@ const String prettyMillis(unsigned long time_ms) {
 
 const String prettyMinutsTimeout(unsigned long time_m) {
     unsigned long tmp = time_m * 60;
-    unsigned long seconds;
     unsigned long minutes;
     unsigned long hours;
     unsigned long days;
-    seconds = tmp % 60;
     tmp = tmp / 60;
 
     minutes = tmp % 60;
@@ -52,11 +50,11 @@ const String prettyMinutsTimeout(unsigned long time_m) {
     char buf[32];
 
     if (days) {
-        sprintf_P(buf, "%d day %d hr %d min", days, hours, minutes, seconds);
+        sprintf_P(buf, PSTR("%lu day %lu hr %lu min"), days, hours, minutes);
     } else if (hours && !days) {
-        sprintf_P(buf, "%d hr %d min", hours, minutes);
+        sprintf_P(buf, PSTR("%lu hr %lu min"), hours, minutes);
     } else {
-        sprintf_P(buf, "%d min", minutes);
+        sprintf_P(buf, PSTR("%lu min"), minutes);
     }
     return String(buf);
 }

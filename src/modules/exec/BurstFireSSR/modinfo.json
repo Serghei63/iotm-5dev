@@ -1,0 +1,35 @@
+{
+    "menuSection": "executive_devices",
+    "configItem": [
+        {
+            "global": 0,
+            "name": "Burst-fire вентилятора",
+            "type": "Exec",
+            "subtype": "BurstFireSSR",
+            "id": "BurstSSR",
+            "widget": "slider",
+            "page": "Вентиляция",
+            "descr": "Управление SSR вентилятора через подсчёт переходов через ноль",
+            "int": 0,
+            "round": 0,
+            "needSave": 0,
+            "gatePin": 0,
+            "zcPin": 0
+        }
+    ],
+    "about": {
+        "moduleName": "BurstFireSSR",
+        "moduleVersion": "0.1",
+        "title": "Burst-fire вентилятора",
+        "moduleDesc": "Равномерное burst-fire регулирование AC-вентилятора через zero-cross SSR",
+        "propInfo": {
+            "gatePin": "GPIO на control вход SSR",
+            "zcPin": "GPIO от детектора перехода через ноль (не GPIO16, не GPIO0/2/15 на ESP8266)"
+        }
+    },
+    "defActive": false,
+    "usedLibs": {
+        "esp82*": [],
+        "esp32*": []
+    }
+}

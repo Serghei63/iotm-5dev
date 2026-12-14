@@ -413,6 +413,34 @@ bool WebSocketsServerCore::clientIsConnected(uint8_t num) {
     return clientIsConnected(client);
 }
 
+bool WebSocketsServerCore::clientIsReady(uint8_t num) {
+    return clientIsConnected(num) && _clients[num].status == WSC_CONNECTED;
+}
+
+#if(WEBSOCKETS_NETWORK_TYPE == NETWORK_ESP8266)
+size_t WebSocketsServerCore::availableForWrite(uint8_t num) {
+    if(!clientIsConnected(num)) {
+        return 0;
+    }
+    return _clients[num].tcp->availableForWrite();
+}
+#endif
+
+void WebSocketsServerCore::dropClient(uint8_t num) {
+    if(num >= WEBSOCKETS_SERVER_CLIENT_MAX) {
+        return;
+    }
+    WSclient_t * client = &_clients[num];
+    if(client->tcp) {
+#if(WEBSOCKETS_NETWORK_TYPE == NETWORK_ESP8266)
+        client->tcp->stop(1);    // без параметра stop() до 0.3 с ждёт, пока клиент подтвердит полученное
+#else
+        client->tcp->stop();
+#endif
+    }
+    clientIsConnected(client);    // освободить место и сообщить об отключении
+}
+
 #if(WEBSOCKETS_NETWORK_TYPE == NETWORK_ESP8266) || (WEBSOCKETS_NETWORK_TYPE == NETWORK_ESP8266_ASYNC) || (WEBSOCKETS_NETWORK_TYPE == NETWORK_ESP32) || (WEBSOCKETS_NETWORK_TYPE == NETWORK_RP2040)
 /**
  * get an IP for a client

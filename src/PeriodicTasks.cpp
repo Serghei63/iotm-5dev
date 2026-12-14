@@ -4,32 +4,48 @@ void periodicTasksInit() {
     //задачи редкого выполнения
     ts.add(
         PTASK, 1000 * 60, [&](void*) {
-            // fs
-            getFSInfo();
-            // heap
+            // Подсчёт занятого места обходит всю файловую систему, а версия веб-интерфейса читается
+            // из файла, поэтому обновляем их раз в 10 минут
+            static uint8_t minute = 0;
+            static String webVersion;
+            if (minute == 0) {
+                getFSInfo();
+                webVersion = getWebVersion();
+            }
+            if (++minute >= 10) minute = 0;
+
             String heap = prettyBytes(ESP.getFreeHeap());
             SerialPrint(F("i"), F("HEAP"), heap);
             SerialPrint(F("i"), F("IoTItems"), (String)IoTItems.size());
             printGlobalVarSize();
-            jsonWriteStr_(errorsHeapJson, F("heap"), heap);
-            // rssi
-            jsonWriteInt_(errorsHeapJson, F("rssi"), RSSIquality());
-            // uptime
-            jsonWriteStr_(errorsHeapJson, F("upt"), prettyMillis(millis()));
-            jsonWriteStr_(errorsHeapJson, F("uptm"), prettyMillis(mqttUptime));
-            jsonWriteStr_(errorsHeapJson, F("uptw"), prettyMillis(wifiUptime));
-            // flash
-            jsonWriteInt_(errorsHeapJson, F("fl"), flashWriteNumber);
-            // build ver
-            jsonWriteStr_(errorsHeapJson, F("bver"), String(FIRMWARE_VERSION));
-            jsonWriteStr_(errorsHeapJson, F("bn"), String(FIRMWARE_NAME));
-            jsonWriteStr_(errorsHeapJson, F("wver"), getWebVersion());
-            // reset reason
-            jsonWriteStr_(errorsHeapJson, F("rst"), ESP_getResetReason());
+
+            jsonUpdate(errorsHeapJson, [&](JsonDocument& doc) {
+                doc[F("heap")] = heap;
+                doc[F("heapmin")] = heapStatMin();
+#ifdef ESP8266
+                doc[F("heapblk")] = prettyBytes(ESP.getMaxFreeBlockSize());
+#endif
+                doc[F("loopm")] = loopStatMinute();
+                doc[F("loopx")] = loopStatMax();
+                doc[F("rssi")] = RSSIquality();
+                // uptime
+                doc[F("upt")] = prettyMillis(millis());
+                doc[F("uptm")] = prettyMillis(mqttUptime);
+                doc[F("uptw")] = prettyMillis(wifiUptime);
+                // flash
+                doc[F("fl")] = flashWriteNumber;
+                // build ver
+                doc[F("bver")] = String(FIRMWARE_VERSION);
+                doc[F("bn")] = String(FIRMWARE_NAME);
+                doc[F("wver")] = webVersion;
+                // reset reason
+                doc[F("rst")] = restartReason();
+            });
             periodicWsSend();
+            loopStatPart(F("сводка за минуту"));
         },
         nullptr, true);
-    SerialPrint("i", "Task", "Periodic tasks init");
+    SerialPrint("i", "Task", F("Periodic tasks init"));
 }
 
 void printGlobalVarSize() {

@@ -62,7 +62,6 @@ extern "C" void __wrap_esp_panic_handler(void *info)
 
   debugHeapUpdate();
   debugBacktraceUpdate();
-  bootloop_panic_count += 1;
   // Call the original panic handler function to finish processing this error (creating a core dump for example...)
   __real_esp_panic_handler(info);
 }
