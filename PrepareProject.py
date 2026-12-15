@@ -160,6 +160,9 @@ if deviceName == 'esp8266_1mb_ota' or deviceName == 'esp8285_1mb_ota' or deviceN
     shutil.copytree("data_lite", "data_svelte", symlinks=False, ignore=None, ignore_dangling_symlinks=False, dirs_exist_ok=True)
 else:
     shutil.copytree("data_full", "data_svelte", symlinks=False, ignore=None, ignore_dangling_symlinks=False, dirs_exist_ok=True)
+    # приборы SteelSeries для панели: на плате с разделом 256 КБ для них нет места, остальная панель работает и без них
+    if deviceName in ('esp8266_1mb', 'esp8285_1mb') and os.path.exists("data_svelte/build/steel.js.gz"):
+        os.remove("data_svelte/build/steel.js.gz")
 
 deviceType = 'esp32*'
 if not 'esp32' in deviceName:

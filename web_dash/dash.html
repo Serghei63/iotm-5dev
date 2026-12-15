@@ -53,6 +53,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .in input[type=range]{width:100%;margin:0;accent-color:var(--c,var(--accent))}
 .tr{height:.55em;flex:none;border-radius:1em;background:var(--line);overflow:hidden}.tr i{display:block;height:100%;width:0;background:var(--c,var(--accent));transition:width .3s}
 .in svg{display:block;flex:1;min-height:0;width:100%}
+.gb{flex:1;min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;position:relative}.gb canvas{display:block;transition:opacity .3s}.gb.nod canvas{opacity:.35}
+.gv{position:absolute;left:50%;bottom:4%;transform:translateX(-50%);background:var(--surface);color:var(--warn);border:1px solid var(--warn);border-radius:5px;padding:.05em .45em;font-weight:600;white-space:nowrap}
 .ch svg{overflow:hidden;touch-action:pan-y}
 #tip{position:fixed;z-index:50;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:.35rem .55rem;box-shadow:0 2px 8px rgba(0,0,0,.2);font-size:13px}
 #tip b{margin-right:.4em}#tip small{color:var(--ink2)}
@@ -129,8 +131,8 @@ var D=null,        // раскладка
 
 var KIND={value:"Значение",led:"Индикатор вкл/выкл",grad:"Индикатор градиент",line:"Статус-линия",round:"Статус-круг",barrel:"Бочка",
   toggle:"Переключатель",button:"Кнопка",hold:"Кнопка без фиксации",range:"Ползунок",select:"Выпадающий список",
-  innumber:"Ввод числа",intext:"Ввод текста",intime:"Ввод времени",indate:"Ввод даты",chart:"График"};
-var SIZE={round:[4,3],barrel:[3,4],chart:[12,6],line:[6,1.5],range:[6,1.5],button:[4,1],hold:[4,1]};
+  innumber:"Ввод числа",intext:"Ввод текста",intime:"Ввод времени",indate:"Ввод даты",chart:"График",steel:"Прибор SteelSeries"};
+var SIZE={steel:[5,5.5],round:[4,3],barrel:[3,4],chart:[12,6],line:[6,1.5],range:[6,1.5],button:[4,1],hold:[4,1]};
 var SCALE=["grad","line","round","barrel","range"];
 
 function autoKind(d){
@@ -338,7 +340,79 @@ function field(type){return function(o,c){
   f.addEventListener("keydown",function(e){if(e.key==="Enter")f.blur()});
   o.u=function(v){if(document.activeElement!==f)f.value=type==="date"?String(v).split(".").reverse().join("-"):v}}}
 var uid=0;
+/* ---------- приборы SteelSeries (Gerrit Grunwald, Mark Crossley, лицензия BSD) ---------- */
+var LOOK={radial:"Круглый со стрелкой",half:"Полукруглый со стрелкой",bar:"Круглый светодиодный",linear:"Столбик",linbar:"Столбик светодиодный",lcd:"Цифровое табло",compass:"Компас",battery:"Батарея",bulb:"Лампочка"};
+var GAUGE=["radial","half","bar","linear","linbar"],BAR=["bar","linear","linbar"];
+var BEZEL={METAL:"Металл",GLOSSY_METAL:"Глянцевый металл",SHINY_METAL:"Блестящий металл",BLACK_METAL:"Чёрный металл",STEEL:"Сталь",CHROME:"Хром",BRASS:"Латунь",GOLD:"Золото",ANTHRACITE:"Антрацит",TILTED_GRAY:"Серая с наклоном",TILTED_BLACK:"Чёрная с наклоном",no:"Без рамки"};
+var FACE={DARK_GRAY:"Тёмно-серый",ANTHRACITE:"Антрацит",BLACK:"Чёрный",SATIN_GRAY:"Серый",LIGHT_GRAY:"Светло-серый",WHITE:"Белый",BEIGE:"Бежевый",BROWN:"Коричневый",RED:"Красный",GREEN:"Зелёный",BLUE:"Синий",MUD:"Болотный",CARBON:"Карбон",PUNCHED_SHEET:"Сетка",STAINLESS:"Нержавейка",BRUSHED_METAL:"Шлифованный металл",BRUSHED_STAINLESS:"Шлифованная нержавейка",TURNED:"Точёный металл"};
+var NEEDLE={RED:"Красный",ORANGE:"Оранжевый",YELLOW:"Жёлтый",GREEN:"Зелёный",JUG_GREEN:"Салатовый",CYAN:"Голубой",BLUE:"Синий",RAITH:"Тёмно-синий",MAGENTA:"Малиновый",WHITE:"Белый",GRAY:"Серый",BLACK:"Чёрный"};
+var LCD={STANDARD:"Серо-зелёное",STANDARD_GREEN:"Зелёное",WHITE:"Белое",GRAY:"Серое",BLACK:"Чёрное",BEIGE:"Бежевое",BLUE:"Синее",LIGHTBLUE:"Голубое",DARKBLUE:"Тёмно-синее",GREEN:"Ярко-зелёное",DARKGREEN:"Тёмно-зелёное",YELLOW:"Жёлтое",AMBER:"Янтарное",ORANGE:"Оранжевое",RED:"Красное",LILA:"Сиреневое",BLUE_BLACK:"Синее с чёрными цифрами",RED_DARKRED:"Красное на тёмном",BLACKRED:"Чёрное с красными цифрами",no:"Без табло"};
+var STEEL="/build/steel.js",steelJob=null;  // pack.py дописывает контрольную сумму, папка /build кэшируется на год
+/* библиотека загружается, только если на экране есть такой прибор */
+function steel(){
+  return steelJob||(steelJob=new Promise(function(ok,no){
+    var s=el("script");s.src=STEEL;s.onload=function(){window.steelseries?ok():no()};s.onerror=no;document.head.appendChild(s)}))}
+var calmMotion=matchMedia("(prefers-reduced-motion:reduce)");
+function gauge(o,c){
+  var look=LOOK[c.look]?c.look:"radial",a=num(c.min,0),z=num(c.max,100),box=el("div","gb"),over=el("div","gv"),S,g=null,val=null,shown=null,raf=0,size="",wait=false,off=null;
+  if(!(z>a))z=a+1;
+  o.e.classList.add("col","ctr");if(!o.i.notitle)o.n.appendChild(title(o,c));o.n.appendChild(box);box.setAttribute("role","img");
+  /* красная зона ниже жёлтой значит, что опасно малое значение */
+  var warn=num(c.warn,null),alarm=num(c.alarm,null),low=warn!==null&&alarm!==null&&alarm<warn,led=alarm!==null&&(low?alarm<z:alarm>a);
+  var dec=Math.max(0,Math.min(3,Math.round(num(c.dec,1))));
+  function zones(){
+    var r=[],s=S.Section,y="rgba(230,190,0,.75)",d="rgba(220,30,20,.8)";
+    if(low){r.push(s(a,alarm,d),s(alarm,warn,y))}
+    else{if(warn!==null)r.push(s(warn,alarm===null?z:alarm,y));if(alarm!==null)r.push(s(alarm,z,d))}
+    r=r.filter(function(q){return q.stop>q.start});return r.length?r:null}
+  /* мигающая лампа прибора работает по таймеру: перед заменой прибора её надо погасить */
+  function stop(){cancelAnimationFrame(raf);if(g&&led&&g.setValue)g.setValue(low?z:a);g=null}
+  function set(v){
+    shown=v;
+    if(look==="bulb")g.setOn(isOn(v));
+    else if(look==="compass")g.setValue((v%360+360)%360);
+    else if(look==="battery")g.setValue(part(c,v)*100);
+    else g.setValue(v)}
+  function go(v){
+    cancelAnimationFrame(raf);var f=shown;
+    if(look==="compass"&&f!==null)v=f+((v-f)%360+540)%360-180;
+    if(f===null||f===v||look==="lcd"||look==="bulb"||document.hidden||calmMotion.matches)return set(v);
+    var t=performance.now();
+    (function step(){if(o.dead||!g)return;var k=Math.min(1,(performance.now()-t)/700);set(k<1?f+(v-f)*k*(2-k):v);if(k<1)raf=requestAnimationFrame(step)})()}
+  o.u=function(x){
+    val=num(x,null);box.setAttribute("aria-label",c.title+": "+txt(c,x));box.classList.toggle("nod",val===null);
+    /* стрелка упирается в край шкалы, а текст прибор показать не может, поэтому такое значение пишем поверх */
+    var out=val===null?String(x==null?"":x).trim()!=="":GAUGE.indexOf(look)>=0&&(val<a||val>z);over.hidden=!out;if(out)over.textContent=val===null?x:txt(c,r2(val));
+    if(g&&val!==null)go(val)};
+  o.draw=function(){
+    if(off)return;
+    if(!window.steelseries){if(!wait){wait=true;steel().then(function(){if(!o.dead)o.draw()},function(){off=true;box.textContent="Нет файла build/steel.js.gz";box.className="ti"})}return}
+    S=window.steelseries;
+    var w=box.clientWidth,h=box.clientHeight,k=Math.min(2,window.devicePixelRatio||1),key=w+" "+h+" "+k;
+    if(key===size||w<16||h<16)return;size=key;stop();
+    if(look==="linear"||look==="linbar"){if(w>h)h=Math.min(h,w*.45);else w=Math.min(w,h*.45)}
+    else if(look==="lcd")h=Math.min(h,w*.4);
+    else if(look==="battery"){w=Math.min(w,h/.45);h=w*.45}
+    else w=h=Math.min(w,h);
+    w=Math.floor(w*k);h=Math.floor(h*k);
+    var q=el("canvas");q.id="gauge"+(uid++);q.width=w;q.height=h;q.style.width=w/k+"px";box.textContent="";box.appendChild(q);box.appendChild(over);
+    var color=S.ColorDef[c.needle]||S.ColorDef[BAR.indexOf(look)<0?"RED":"GREEN"],zs=zones(),p={size:w,width:w,height:h,minValue:a,maxValue:z,unitString:c.unit||"",lcdDecimals:dec,
+      frameDesign:S.FrameDesign[c.frame]||S.FrameDesign.METAL,frameVisible:c.frame!=="no",backgroundColor:S.BackgroundColor[c.face]||S.BackgroundColor.DARK_GRAY,
+      pointerColor:color,valueColor:color,lcdColor:S.LcdColor[c.lcd]||S.LcdColor.STANDARD,lcdVisible:c.lcd!=="no",section:zs,useSectionColors:!!zs,
+      ledVisible:led,thresholdVisible:led,threshold:led?alarm:low?a:z,thresholdRising:!low};
+    if(look==="half")p.gaugeType=S.GaugeType.TYPE2;
+    if(look==="lcd"){p.unitStringVisible=!!c.unit;p.value=0}
+    if(look==="compass")p.pointSymbols=["С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"];
+    if(look==="bulb")p.glowColor=c.accent||"#ffd500";
+    if(look==="battery")p={size:w,value:0};
+    var K={radial:"Radial",half:"Radial",bar:"RadialBargraph",linear:"Linear",linbar:"LinearBargraph",lcd:"DisplaySingle",compass:"Compass",battery:"Battery",bulb:"LightBulb"}[look];
+    g=new S[K](look==="bulb"?q.id:q,p);
+    if(led&&low)g.setValue(z);  // иначе прибор не заметит, что уже стоит в красной зоне
+    shown=null;if(val!==null)set(val)};
+  o.r=stop}
+
 var MAKE={
+  steel:gauge,
   value:function(o,c){o.n.appendChild(title(o,c));var v=el("div","va");o.n.appendChild(v);if(c.accent)v.style.color=c.accent;o.u=function(x){v.textContent=txt(c,x)}},
   led:function(o,c){o.n.appendChild(title(o,c));var d=el("span","dot");o.n.appendChild(d);
     o.u=function(x){var v=num(x,null);d.style.background=v===null?"":v?(c.accent||c.colorOn||"var(--on)"):(c.colorOff||"var(--off)");d.title=v===null?"нет данных":v?"включено":"выключено"}},
@@ -638,7 +712,8 @@ function inp(box,name,obj,key,type,opt){
     var v=type==="checkbox"?(f.checked?1:""):f.value;
     if(type==="number"&&key==="fs"&&v!=="")v=Math.max(.3,Math.min(6,v));
     if(v==="")delete obj[key];else obj[key]=type==="number"||key==="cols"?Number(v):v;
-    if(obj===sel){rebuild(sel);if(key==="kind")panel()}else render()});
+    if(key==="kind"&&v==="steel"&&obj.h<3){obj.w=SIZE.steel[0];obj.h=SIZE.steel[1];obj.x=Math.min(obj.x,D.cols-obj.w)}  // в строке прибор не разглядеть
+    if(obj===sel){rebuild(sel);fit();if(key==="kind"||key==="look")panel()}else render()});
   f.addEventListener("blur",function(){lastKey=""});
   l.appendChild(f);
   if(type==="color"&&obj[key]){var r=el("button","b","×");r.type="button";r.title="Сбросить цвет";r.addEventListener("click",function(e){e.preventDefault();keep();delete obj[key];render();panel()});l.appendChild(r)}
@@ -687,6 +762,16 @@ function props(i){
   if(i.t==="group"){inp(side,"Показывать",i,"mode","select",{v:{"":"Все элементы",one:"Одной лампой"},d:""});pickIds(i)}
   if(i.t==="svg")pickFile(i);
   if(i.t==="html"){pickFile(i);inp(side,"Параметр",i,"param","text",{ph:"доступен как dash.param"});pickIds(i)}}
+function steelProps(i,c,d){
+  var k=LOOK[c.look]?c.look:"radial",g=GAUGE.indexOf(k)>=0;
+  inp(side,"Прибор",i,"look","select",{v:LOOK,d:"radial"});
+  if(g||k==="lcd")inp(side,"Единица",i,"unit","text",{ph:d.after||""});
+  if(g||k==="battery"){inp(side,"Минимум",i,"min","number",{ph:num(d.min,0)});inp(side,"Максимум",i,"max","number",{ph:num(d.max,100)})}
+  if(g){inp(side,"Жёлтая зона с",i,"warn","number",{ph:"нет"});inp(side,"Красная зона с",i,"alarm","number",{ph:"нет"});
+    side.appendChild(el("p","","Если опасно малое значение, красную зону задайте меньше жёлтой."))}
+  if(g||k==="compass"){inp(side,"Рамка",i,"frame","select",{v:BEZEL,d:"METAL"});inp(side,"Фон прибора",i,"face","select",{v:FACE,d:"DARK_GRAY"});
+    var b=BAR.indexOf(k)>=0;inp(side,b?"Цвет шкалы":"Цвет стрелки",i,"needle","select",{v:NEEDLE,d:b?"GREEN":"RED"})}
+  if(g||k==="lcd"){var v=Object.assign({},LCD);if(k==="lcd")delete v.no;inp(side,"Табло",i,"lcd","select",{v:v,d:"STANDARD"});inp(side,"После запятой",i,"dec","number",{ph:"1"})}}
 function panel(){
   side.textContent="";lastKey="";if(!editing)return;
   if(sel){
@@ -700,12 +785,13 @@ function panel(){
       inp(side,"Вид",i,"kind","select",{v:kinds,d:""});
       if(["value","grad","line","round","barrel","range","chart"].indexOf(c.kind)>=0)inp(side,"Единица",i,"unit","text",{ph:d.after||""});
       if(SCALE.indexOf(c.kind)>=0){inp(side,"Минимум",i,"min","number",{ph:num(d.min,0)});inp(side,"Максимум",i,"max","number",{ph:num(d.max,100)})}
+      if(c.kind==="steel")steelProps(i,c,d);
       if(c.kind==="range"||c.kind==="innumber")inp(side,"Шаг",i,"step","number",{ph:"авто"});
       if(c.kind==="select")inp(side,"Пункты",i,"options","text",{ph:(d.options||[]).join(", ")||"Авто, Ручной"});
       if(c.kind==="button"||c.kind==="hold")inp(side,"Отправлять",i,"send","text",{ph:d.send==null?"1":d.send});
       if(c.kind==="hold")inp(side,"При отпускании",i,"release","text",{ph:d.release==null?"0":d.release});
       if(c.kind!=="button"&&c.kind!=="hold")inp(side,"Без названия",i,"notitle","checkbox")}
-    inp(side,"Цвет",i,"color","color",{d:i.t==="panel"?"#ffffff":"#257de0"});
+    if(!c||c.kind!=="steel"||c.look==="bulb")inp(side,"Цвет",i,"color","color",{d:i.t==="panel"?"#ffffff":"#257de0"});
     if(i.t!=="panel")inp(side,"Без фона",i,"plain","checkbox");
     inp(side,"Размер текста",i,"fs","number",{ph:"1"});
     var r=el("div","row");side.appendChild(r);
