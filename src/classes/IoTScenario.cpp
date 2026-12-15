@@ -114,7 +114,9 @@ static IoTValue *boolValue(bool val) {
 
 // Слова, которыми элементы и функции сообщают, что значения нет
 static bool isNoValue(const IoTValue *val) {
-    return !val->isDecimal && (val->valS == "none" || val->valS == "nan" || val->valS == "NaN" || val->valS == "null");
+    // неисправный датчик (например, давления) отдаёт число nan
+    if (val->isDecimal) return isnan(val->valD);
+    return val->valS == "none" || val->valS == "nan" || val->valS == "NaN" || val->valS == "null";
 }
 
 /// NumberExprAST - Класс узла выражения для числовых литералов (Например, "1.0").
@@ -330,7 +332,7 @@ class BinaryExprAST : public ExprAST {
     // пока для сохранения округления в IoTItem применяется хитрость с сохранением внешнего вида числа в строку valS,
     // но некоторые модули и системные не делают этого, поэтому отлавливаем эту ситуацию тут и учитываем.
     static void fillText(IoTValue *val) {
-        if (val->isDecimal && val->valS == "") val->valS = (String)val->valD;
+        if (val->isDecimal && val->valS == "") val->valS = floatText(val->valD);
     }
 
     bool isEqual(IoTValue *lhs, IoTValue *rhs) {
@@ -629,7 +631,7 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
         case sysop_mqttPub:
             if (param.size() == 2) {
                 String tmpStr = param[1].valS;
-                if (param[1].isDecimal) tmpStr = String(param[1].valD);
+                if (param[1].isDecimal) tmpStr = floatText(param[1].valD);
                 value.valD = publish(param[0].valS, tmpStr);
             }
             break;

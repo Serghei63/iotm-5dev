@@ -39,6 +39,7 @@ char* stringToChar(const String& str);
 boolean isDigitStr(const String& str);
 
 boolean isDigitDotCommaStr(const String& str);
+String floatText(float value);  // как String(float), но без переполнения буфера на очень больших числах
 
 String prettyBytes(size_t size);
 

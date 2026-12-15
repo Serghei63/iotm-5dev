@@ -72,8 +72,7 @@ class Cron : public IoTItem {
         initCron();
         
         if (_needSave) {
-            jsonWriteStr_(valuesFlashJson, _id, value.valS);
-            needSaveValues = true;
+            storeValue(_id, value.valS);
         }
 
         bool _needSaveBak = _needSave;

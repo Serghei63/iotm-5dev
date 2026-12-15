@@ -123,7 +123,7 @@ void handleEvent() {
         IoTItem* eventIoTItem = findIoTItem(idHash);
         if (!eventIoTItem) continue;  // элемент мог быть удален до обработки события (сетевой или после переконфигурирования)
 
-        SerialPrint("i", F("EVENT"), eventIoTItem->getID() + " " + eventIoTItem->getValue());
+        if (serialPrintWanted("i")) SerialPrint("i", F("EVENT"), eventIoTItem->getID() + " " + eventIoTItem->getValue());
 
         // распространяем событие через хуки
         for (std::list<IoTItem*>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {

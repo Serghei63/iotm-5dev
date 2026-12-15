@@ -111,10 +111,7 @@ void IoTItem::sendSubWidgetsValues(String& id, String& json) {
 // когда событие случилось
 void IoTItem::regEvent(const String& value, const String& consoleInfo, bool error, bool genEvent) {
     if (!error) _valueAt = millis();
-    if (_needSave) {
-        jsonWriteStr_(valuesFlashJson, _id, value);
-        needSaveValues = true;
-    }
+    if (_needSave) storeValue(_id, value);
     // Неизменившееся значение по сети не повторяем, только изредка напоминаем. Сценарии получают событие всегда
     uint32_t hash = hashFNV1a(value);
     unsigned long now = millis();
@@ -147,13 +144,13 @@ String IoTItem::getRoundValue() {
     if (_round >= 0 && _round <= 6) {
         int sot = _round ? pow(10, (int)_round) : 1;
         value.valD = round(value.valD * sot) / sot;
-        //todo: оптимизировать. Вынести расчет строки формата округления, чтоб использовать постоянно готовую
+        // ширину и число знаков передаём в формат через *, без сборки строки формата
         char buf[48];
-        snprintf(buf, sizeof(buf), ("%0" + (String)(_numDigits + _round) + "." + (String)_round + "f").c_str(), value.valD);
-        value.valS = (String)buf;
+        snprintf(buf, sizeof(buf), "%0*.*f", _numDigits + _round, _round, value.valD);
+        value.valS = buf;
         return value.valS;
     } else {
-        value.valS = (String)value.valD;
+        value.valS = floatText(value.valD);
         return value.valS;
     }
 }

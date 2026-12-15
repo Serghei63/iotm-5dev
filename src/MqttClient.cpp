@@ -259,12 +259,12 @@ void mqttCallback(char* topic, uint8_t* payload, size_t length) {
             }
         }
 
-        // отправка данных графиков - данный код будет оптимизирован после завершения написания приложения с новыми графиками
+        // отправка данных графиков. Раньше здесь стояло условие getSubtype() == "Loging" || "LogingDaily", которое
+        // всегда истинно. У обычных элементов publishValue() ничего не делает, а графики Loging2, Loging3 и LogingHourly
+        // отправлялись только благодаря этому, поэтому вызываем у всех, как и раньше
         for (std::list<IoTItem*>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
-            if ((*it)->getSubtype() == "Loging" || "LogingDaily") {
-                (*it)->setPublishDestination(TO_MQTT);
-                (*it)->publishValue();
-            }
+            (*it)->setPublishDestination(TO_MQTT);
+            (*it)->publishValue();
         }
 
 #ifdef GATE_MODE

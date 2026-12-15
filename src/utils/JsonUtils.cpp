@@ -159,8 +159,8 @@ static bool jsonSetValue(String &json, const String &key, const T &value, bool e
     return jsonStore(json, doc) && !error;
 }
 
-bool jsonUpdate(String &json, const std::function<void(JsonDocument &doc)> &fill) {
-    DynamicJsonDocument doc(jsonDocSize(json, 1536));  // с запасом на новые ключи
+bool jsonUpdate(String &json, const std::function<void(JsonDocument &doc)> &fill, size_t extra) {
+    DynamicJsonDocument doc(jsonDocSize(json, extra));  // с запасом на новые ключи
     DeserializationError error = deserializeJson(doc, (const String &)json);
     if (error == DeserializationError::NoMemory) return false;
     fill(doc);

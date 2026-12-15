@@ -59,8 +59,7 @@ class Runtime : public IoTItem {
     void save() {
         char buf[40];
         snprintf(buf, sizeof(buf), "%lu;%lu;%lu", (unsigned long)_seconds, (unsigned long)_key, (unsigned long)_prev);
-        jsonWriteStr_(valuesFlashJson, storeKey(), buf);
-        needSaveValues = true;
+        storeValue(storeKey(), buf);
         _dirty = false;
         _savedAt = millis();
     }

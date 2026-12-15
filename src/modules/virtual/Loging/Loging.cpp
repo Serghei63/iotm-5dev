@@ -81,12 +81,20 @@ public:
         if (hasDayChanged())
             deleteOldFile();
 
+        // неисправный датчик отдаёт nan: такая точка испортила бы файл графика
+        float y = value.toFloat();
+        if (isnan(y) || isinf(y))
+        {
+            SerialPrint("E", F("Loging"), "'" + id + F("' value is not a number, skipped"));
+            return;
+        }
+
         regEvent(value, F("Loging"));
 
         String logData;
 
         jsonWriteInt(logData, "x", unixTime, false);
-        jsonWriteFloat(logData, "y1", value.toFloat(), false);
+        jsonWriteFloat(logData, "y1", y, false);
 
         // прочитаем путь к файлу последнего сохранения
         String filePath = readDataDB(id);
@@ -147,10 +155,16 @@ public:
         if (hasDayChanged())
             deleteOldFile();
 
+        float y = value.toFloat();
+        if (isnan(y) || isinf(y))
+        {
+            SerialPrint("E", F("LogingEvent"), "'" + id + F("' value is not a number, skipped"));
+            return;
+        }
         regEvent(value, F("LogingEvent"));
         String logData;
         jsonWriteInt(logData, "x", unixTime, false);
-        jsonWriteFloat(logData, "y1", value.toFloat(), false);
+        jsonWriteFloat(logData, "y1", y, false);
         // прочитаем путь к файлу последнего сохранения
         String filePath = readDataDB(id);
 

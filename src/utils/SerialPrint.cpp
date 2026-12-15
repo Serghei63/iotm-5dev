@@ -1,6 +1,11 @@
 
 #include "utils/SerialPrint.h"
 
+// Нужна, чтобы не собирать текст частого сообщения, когда журнал выключен
+bool serialPrintWanted(const char* errorLevel) {
+    return sysConfig.serialLog == 0 || (sysConfig.serialLog == 1 && errorLevel[0] == 'E') || (sysConfig.log != 0 && getNumWSClients());
+}
+
 void SerialPrint(const String& errorLevel, const String& module, const String& msg, const String& itemId) {
     const bool toSerial = sysConfig.serialLog == 0 || (sysConfig.serialLog == 1 && errorLevel.startsWith("E"));
     const bool toWs = sysConfig.log != 0 && getNumWSClients();

@@ -166,6 +166,15 @@ boolean isDigitStr(const String& str) {
     return str.length();
 }
 
+// String(float) печатает в буфер ядра на 33 байта и на числах больше 1e30 (деление на ноль в сценарии даёт 3.4e38)
+// пишет за его край. Обычные числа печатаем как раньше, чтобы на экране и в сети ничего не изменилось
+String floatText(float value) {
+    if (isinf(value) || !(fabs(value) >= 1e9f)) return String(value);  // сюда же попадает nan
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%.2f", value);
+    return String(buf);
+}
+
 boolean isDigitDotCommaStr(const String& str) {
     bool dotCountWas = false;
     for (size_t i = 0; i < str.length(); i++) {

@@ -125,6 +125,7 @@ extern String settingsFlashJson;
 extern String valuesFlashJson;
 extern String errorsHeapJson;
 extern bool needSaveValues;
+void storeValue(const String& key, const String& value);  // запомнить значение для values.json, оно запишется при сохранении
 
 // buf
 extern String mysensorBuf;

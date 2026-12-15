@@ -21,7 +21,7 @@ class ButtonOut : public IoTItem {
         regEvent(getValue(), "ButtonOut", false, genEvent);
         // Нагрузка скоро выключится сама, поэтому на flash записываем "выключено". Иначе, если во время импульса
         // пропадёт питание, после включения платы она осталась бы включённой
-        if (_needSave && enableDoByInt && isOn()) jsonWriteStr_(valuesFlashJson, _id, "0");
+        if (_needSave && enableDoByInt && isOn()) storeValue(_id, "0");
     }
 
     void startPulse(unsigned long ms) {

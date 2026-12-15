@@ -34,4 +34,4 @@ extern void jsonMergeDocs(JsonObject dest, JsonObjectConst src);
 extern void jsonAppendString(String& out, const String& str);
 extern void jsonErrorDetected();
 // несколько изменений json за один разбор: fill(doc) записывает поля в документ
-extern bool jsonUpdate(String& json, const std::function<void(JsonDocument& doc)>& fill);
+extern bool jsonUpdate(String& json, const std::function<void(JsonDocument& doc)>& fill, size_t extra = 1536);
