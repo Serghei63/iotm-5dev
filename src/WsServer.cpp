@@ -122,7 +122,12 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             wsClientAlive(num);  // иначе новому клиенту достанется счётчик прежнего и его сразу отключит
             // IPAddress ip = standWebSocket.remoteIP(num);
             SerialPrint("i", "WS " + String(num), F("WS client connected"));
-            if (num >= WS_PAGES_MAX) {
+            // Считаем страницы, а не номер места: место с меньшим номером могло быть занято рукопожатием
+            // другой вкладки, и тогда третья настоящая страница получала отказ
+            uint8_t pages = 0;
+            for (uint8_t i = 0; i < WEBSOCKETS_CLIENT_MAX; i++)
+                if (i != num && standWebSocket.clientIsReady(i)) pages++;
+            if (pages >= WS_PAGES_MAX) {
                 // Каждая страница занимает память платы. Лишней отвечаем, что мест нет, остальные продолжают работать.
                 // Место освободится, как только одну из страниц закроют или свернут
                 SerialPrint("E", "WS", F("Too many clients, new one rejected"));
@@ -286,7 +291,11 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                     replySaved(num, F("settings"), false);
                     break;
                 }
+#ifdef WIFI_ASYNC
+                String oldNets = jsonReadStr(settingsFlashJson, F("routerssid")) + "\n" + jsonReadStr(settingsFlashJson, F("routerpass"));
+#endif
                 writeUint8tToString(payload, length, headerLenth, settingsFlashJson);
+                settingsAccepted();
                 sysConfigRefresh();
                 replySaved(num, F("settings"), writeFileUint8tByFrames(F("settings.json"), payload, length, headerLenth, 256));
                 sendStringToWs("errors", errorsHeapJson, num);
@@ -295,12 +304,10 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 #ifdef WIFI_BACKGROUND
                 wifiSettingsChanged();
 #endif
-#ifdef WIFI_ASYNC                
-                settingsFlashJson = readFile(F("settings.json"), 4096);
-                settingsFlashJson.replace("\r\n", "");
-                sysConfigRefresh();
-                Serial.println(settingsFlashJson);
-                WiFiUtilsItit();
+#ifdef WIFI_ASYNC
+                // настройки в памяти уже новые. Перечитывать файл незачем: при нехватке памяти вместо них было бы "failed".
+                // Подключение переделываем, только если изменились сети, иначе любое сохранение рвало бы связь
+                if (oldNets != jsonReadStr(settingsFlashJson, F("routerssid")) + "\n" + jsonReadStr(settingsFlashJson, F("routerpass"))) WiFiUtilsItit();
 #endif                
             }
 

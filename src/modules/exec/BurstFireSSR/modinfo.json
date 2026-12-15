@@ -14,7 +14,9 @@
             "round": 0,
             "needSave": 0,
             "gatePin": 0,
-            "zcPin": 0
+            "zcPin": 0,
+            "inv": 0,
+            "failPwr": 0
         }
     ],
     "about": {
@@ -24,7 +26,9 @@
         "moduleDesc": "Равномерное burst-fire регулирование AC-вентилятора через zero-cross SSR",
         "propInfo": {
             "gatePin": "GPIO на control вход SSR",
-            "zcPin": "GPIO от детектора перехода через ноль (не GPIO16, не GPIO0/2/15 на ESP8266)"
+            "zcPin": "GPIO от детектора перехода через ноль (не GPIO16, не GPIO0/2/15 на ESP8266)",
+            "inv": "0 - SSR включается высоким уровнем на выходе, 1 - низким",
+            "failPwr": "Мощность в %, если пришло не число (nan), например выход PID при отказе датчика"
         }
     },
     "defActive": false,

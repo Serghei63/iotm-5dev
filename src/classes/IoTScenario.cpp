@@ -22,6 +22,45 @@ void scenario_yield() {
 
 bool isIotScenException = false;  // признак исключения и попытки прекратить выполнение сценария заранее
 
+// Сколько байт стека ещё свободно. Разбор и выполнение сценария вызывают сами себя, и если стек закончится,
+// плата перезагрузится. Свободное место проверяем по-настоящему, а не по числу уровней: размер кадров разный
+static size_t scenarioStackLeft() {
+    char here;
+#ifdef ESP8266
+    char *start = (char *)g_pcont->stack;
+    if (&here < start || &here > start + sizeof(g_pcont->stack)) return 100000;  // не в стеке loop()
+    return &here - start;
+#elif defined(ESP32)
+    static TaskHandle_t task = nullptr;
+    static char *start = nullptr;
+    TaskHandle_t current = xTaskGetCurrentTaskHandle();
+    if (current != task) {
+        task = current;
+        start = (char *)pxTaskGetStackStart(current);
+    }
+    return start && &here > start ? &here - start : 100000;
+#else
+    return 100000;
+#endif
+}
+
+// Цепочка a+b+c+... и цепочка else if выполняются вложенными вызовами, по одному на оператор. При разборе такая
+// цепочка не углубляется, поэтому проверка разбора её не ловит, а выполнение идёт ещё и глубже по стеку
+#ifdef ESP8266
+#define SCENARIO_EXEC_STACK_RESERVE 1024
+#else
+#define SCENARIO_EXEC_STACK_RESERVE 3000
+#endif
+static bool execTooDeep() {
+    if (scenarioStackLeft() >= SCENARIO_EXEC_STACK_RESERVE) return false;
+    static unsigned long loggedAt = 0;
+    if (!loggedAt || millis() - loggedAt > 60000UL) {
+        loggedAt = millis() | 1;
+        SerialPrint("E", F("Scenario"), F("выражение или цепочка else if слишком длинные: выполнение остановлено, чтобы не закончился стек"));
+    }
+    return true;
+}
+
 // Лексический анализатор возвращает токены [0-255], если это неизвестны,
 // иначе одну из известных единиц кода
 enum Token {
@@ -231,6 +270,7 @@ class BinaryExprAST : public ExprAST {
     IoTValue *exec() {
         if (isIotScenException) return nullptr;
         if (RHS == nullptr || LHS == nullptr) return nullptr;
+        if (execTooDeep()) return nullptr;
 
         IoTValue *rhs = RHS->exec();  // получаем значение правого операнда для возможного использования в операции присваивания
         if (rhs == nullptr) return nullptr;
@@ -451,7 +491,16 @@ class CallExprAST : public ExprAST {
 
         if (operation == callop_setInterval) {  // меняем интервал выполнения задач модуля налету
             if (ArgsAsIoTValue.size() == 1) {
-                Item->setInterval(ArgsAsIoTValue[0].valD);
+                // Дробная секунда раньше округлялась до 0 и выключала опрос: теперь это миллисекунды.
+                // Огромное число при переводе в long дало бы что угодно, поэтому ограничиваем до перевода
+                float s = ArgsAsIoTValue[0].valD;
+                if (!isnan(s)) {
+                    if (s > 2000000.0f) s = 2000000.0f;
+                    if (s < -2000000000.0f) s = -2000000000.0f;
+                    long interval = (long)s;
+                    if (s > 0 && s < 1) interval = s * 1000 >= 1 ? -(long)(s * 1000) : -1;  // отрицательное - миллисекунды
+                    Item->setInterval(interval);
+                }
                 ret.clear();
                 ret.valD = Item->getInterval();
                 return &ret;
@@ -606,17 +655,30 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
             break;
         case sysop_deepSleep:
             if (param.size()) {
-                Serial.printf_P(PSTR("Ушел спать на %d сек..."), (int)param[0].valD);
+                // Отрицательное или огромное время превратилось бы в число, с которым плата не проснётся,
+                // а в поле её спасёт только отключение питания
+                float sec = param[0].valD;
+#if defined(ESP8266)
+                float maxSec = ESP.deepSleepMax() / 1000000.0f;
+#else
+                float maxSec = 30 * 24 * 3600.0f;
+#endif
+                if (isnan(sec) || sec < 1 || sec > maxSec) {
+                    SerialPrint("E", F("Scenario"), String(F("deepSleep: время должно быть от 1 до ")) + String((uint32_t)maxSec) + F(" с, команда пропущена"));
+                    break;
+                }
+                uint64_t us = (uint64_t)sec * 1000000ULL;
+                Serial.printf_P(PSTR("Ушел спать на %d сек..."), (int)sec);
 #if defined(ESP32)
-                esp_sleep_enable_timer_wakeup(param[0].valD * 1000000);
+                esp_sleep_enable_timer_wakeup(us);
                 delay(1000);
                 saveValuesNow();
-                safeStartSleep(param[0].valD);
+                safeStartSleep(sec);
                 esp_deep_sleep_start();
 #elif defined(ESP8266)
                 saveValuesNow();
-                safeStartSleep(param[0].valD);
-                ESP.deepSleep(param[0].valD * 1000000);
+                safeStartSleep(sec);
+                ESP.deepSleep(us);
 #endif
             }
             break;
@@ -725,6 +787,7 @@ class IfExprAST : public ExprAST {
 
     IoTValue *exec() {
         if (isIotScenException) return nullptr;
+        if (execTooDeep()) return nullptr;
         IoTValue *cond_ret = nullptr;
 
         if (Cond) cond_ret = Cond->exec();
@@ -951,15 +1014,15 @@ ExprAST *IoTScenario::addVariable(uint32_t nameHash) { return addLeaf(nameHash, 
 ExprAST *IoTScenario::addNumber(const String &text) { return addLeaf(hashFNV1a("#" + text), createNumber, text); }
 
 // Разбор вложенных скобок и условий вызывает сам себя. Если стек закончится, плата перезагрузится, и так при каждом включении
+// Цепочка else if вызывает ParseIfExpr напрямую, мимо счётчика _depth, поэтому и на ESP32 меряем сам стек
+#ifdef ESP8266
 #define SCENARIO_STACK_RESERVE 1400
+#else
+#define SCENARIO_STACK_RESERVE 3000
+#endif
 #define SCENARIO_MAX_DEPTH 60
 bool IoTScenario::tooDeep() {
-#ifdef ESP8266
-    char here;
-    return &here - (char *)g_pcont->stack < SCENARIO_STACK_RESERVE;
-#else
-    return _depth > SCENARIO_MAX_DEPTH;
-#endif
+    return scenarioStackLeft() < SCENARIO_STACK_RESERVE || _depth > SCENARIO_MAX_DEPTH;
 }
 
 ExprAST *IoTScenario::ParseIdentifierExpr(bool callFromCondition) {
@@ -1015,8 +1078,13 @@ ExprAST *IoTScenario::ParseIdentifierExpr(bool callFromCondition) {
 
     if (Cmd == "" && IdName == F("exit"))  // exit() без ИД элемента прерывает сценарий так же, как ID.exit()
         return new CallExprAST(IdHash, IdName, IdName, Args);
-    else if (Cmd == "")
+    else if (Cmd == "") {
+        // Опечатка (getHour вместо getHours) раньше проходила молча, и условие просто никогда не выполнялось.
+        // Разбор не останавливаем: из-за одной опечатки не должен перестать работать весь сценарий
+        if (getSysOp(IdHash) == sysop_notfound)
+            SerialPrint("E", F("Scenario"), String(F("около строки ")) + String(curLine) + F(": нет такой функции ") + IdName + F("(), вызов не сработает"));
         return new SysCallExprAST(IdHash, Args);  // создаем объект запуска системной функции
+    }
     else
         return new CallExprAST(IdHash, IdName, Cmd, Args);  // создаем объект запуска функции в любом случае даж если элемента пока нет
 }

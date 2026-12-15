@@ -176,6 +176,39 @@ void plannedRestart() {
 
 bool timeRestored() { return clockRestored; }
 
+// В безопасном режиме конфигурация не загружается, и выходами никто не управляет: вентилятор конденсатора стоял бы.
+// Настройка safePins вида "12=1, 13=0" задаёт уровни выводов на это время. Например, 12=1 держит открытым
+// оптосимистор вентилятора, то есть полная скорость
+void safeStartOutputs() {
+    String list = jsonReadStr(settingsFlashJson, F("safePins"));
+    list.replace(';', ',');
+    list.replace(' ', ',');
+    int from = 0;
+    while (from < (int)list.length()) {
+        int to = list.indexOf(',', from);
+        if (to < 0) to = list.length();
+        String one = list.substring(from, to);
+        from = to + 1;
+        int eq = one.indexOf('=');
+        if (eq <= 0) continue;
+        int pin = one.substring(0, eq).toInt();
+        int level = one.substring(eq + 1).toInt() ? HIGH : LOW;
+#ifdef ESP8266
+        bool ok = pin >= 0 && pin <= 16 && (pin < 6 || pin > 11);  // 6-11 - выводы flash
+#else
+        bool ok = pin >= 0 && pin < 40 && (pin < 6 || pin > 11);
+#endif
+        if (!ok) {
+            SerialPrint("E", F("SafeStart"), String(F("safePins: вывод ")) + pin + F(" нельзя использовать"));
+            continue;
+        }
+        digitalWrite(pin, level);  // уровень до включения выхода, чтобы не было короткого импульса
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, level);
+        SerialPrint("I", F("SafeStart"), String(F("вывод ")) + pin + F(" = ") + (level == HIGH ? 1 : 0));
+    }
+}
+
 String restartReason() {
     if (restartedByWatch) return String(F("сторож: основной цикл остановился на ")) + String(LOOP_WATCH_S) + F(" с");
     return ESP_getResetReason();
@@ -192,4 +225,5 @@ void longWork() {}
 void plannedRestart() { ESP.restart(); }
 bool timeRestored() { return false; }
 String restartReason() { return ESP_getResetReason(); }
+void safeStartOutputs() {}
 #endif

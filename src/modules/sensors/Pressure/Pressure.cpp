@@ -174,11 +174,22 @@ class PressureFan : public PressureItem {
     }
 
     void doByInterval() {
-        if (value.valD == 0) return;  // ручной режим: скорость задают ползунок и сценарии
-
         IoTItem* fan = findIoTItem(_fan);
         IoTItem* sensor = findIoTItem(_sensor);
         float p = sensor && sensor->value.isDecimal ? sensor->value.valD : NAN;
+
+        // Ручной режим: скорость задают ползунок и сценарии. Но без показаний давления вентилятор всё равно
+        // на полной скорости: ручной режим мог остаться с прошлого раза, а давление некому контролировать
+        if (value.valD == 0) {
+            if (!fan || !isnan(p)) return;
+            if (timeToLog(F("manual"))) SerialPrint("E", F("PressureFan"), F("ручной режим, но нет показаний давления. Вентилятор на полной скорости"), _id);
+            if (fan->value.valD != 100) {
+                IoTValue full;
+                full.valD = 100;
+                fan->setValue(full, true);
+            }
+            return;
+        }
 
         const __FlashStringHelper* trouble = nullptr;
         if (!fan)

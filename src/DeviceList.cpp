@@ -22,8 +22,8 @@ void addThisDeviceToList() {
     } else {
         // если выключен автопоиск то записываем это устройство в флешь память
         // если файла не было никогда
-        String list = readFile(F("/devlist.json"), 2048);
-        if (list == "failed") {
+        // "failed" бывает и при нехватке памяти, тогда существующий список затёрся бы одним этим устройством
+        if (!FileFS.exists(filepath(F("/devlist.json")))) {
             writeFile(F("/devlist.json"), getThisDevice());
         } else {
             // если файл был то перепишем в нем первое устройство - to do

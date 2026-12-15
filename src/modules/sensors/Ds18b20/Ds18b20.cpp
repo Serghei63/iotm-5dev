@@ -78,6 +78,7 @@ class Ds18b20 : public IoTItem {
     uint8_t _errCnt = 0;
     float _errVal = DS_ERR_VALUE;  // что выдавать при отказе датчика
     bool _keepLast = false;        // при отказе оставлять последнее значение (errVal = last)
+    bool _saw85 = false;           // прошлое чтение дало 85.0: принимаем его, только если оно повторится
 
     // отказ датчика: в сценарии это событие <id>_onError
     void sensorFailed(const String& module, const String& msg) {
@@ -105,14 +106,15 @@ class Ds18b20 : public IoTItem {
         return false;
     }
 
-    bool readTemp(float& t) {
+    // 1 - есть температура, 0 - ошибка, -1 - чтение отложено (ждём подтверждения 85.0)
+    int readTemp(float& t) {
         uint8_t d[9];
         OneWire* ow = _line->ow;
-        if (!ow->reset()) return false;
+        if (!ow->reset()) return 0;
         ow->select(_addr);
         ow->write(0xBE);
         for (uint8_t i = 0; i < 9; i++) d[i] = ow->read();
-        if (OneWire::crc8(d, 8) != d[8]) return false;
+        if (OneWire::crc8(d, 8) != d[8]) return 0;
 
         int16_t raw = (int16_t)((d[1] << 8) | d[0]);
         if (_addr[0] == 0x10) {  // DS18S20
@@ -124,11 +126,17 @@ class Ds18b20 : public IoTItem {
             else if (cfg == 0x20) raw &= ~3;
             else if (cfg == 0x40) raw &= ~1;
         }
-        // 85.0 = значение после включения, конвертация ещё не завершалась
-        if (!_gotFirst && raw == 0x0550) return false;
+        // 85.0 лежит в датчике после включения, пока конвертация не завершилась. Датчик на длинной линии может
+        // перезапуститься от просадки питания и в любой момент. Конвертация идёт каждый опрос, поэтому настоящие 85
+        // повторятся, а случайные нет
+        if (raw == 0x0550 && !_saw85) {
+            _saw85 = true;
+            return -1;
+        }
+        _saw85 = raw == 0x0550;
 
         t = (float)raw / 16.0f;
-        return true;
+        return 1;
     }
 
    public:
@@ -142,6 +150,7 @@ class Ds18b20 : public IoTItem {
         jsonRead(parameters, "errVal", errVal, false);
         errVal.trim();
         if (errVal.equalsIgnoreCase("last")) _keepLast = true;
+        else if (errVal.equalsIgnoreCase("nan")) _errVal = NAN;
         else if (errVal != "" && isDigitDotCommaStr(errVal)) _errVal = errVal.toFloat();
 
         auto it = dsLines.find(_pin);
@@ -156,6 +165,9 @@ class Ds18b20 : public IoTItem {
         _line->users++;
 
         resolveAddr(false);
+
+        // до первого чтения значения нет: 0 выглядит как настоящая температура, а термостат и сценарий приняли бы его
+        if (value.valS == "") value.isDecimal = false;
     }
 
     void doByInterval() {
@@ -170,12 +182,13 @@ class Ds18b20 : public IoTItem {
         // первый раз читаем только после завершения конвертации
          if (_gotFirst || convReady || _line->dataValid) {
             float t;
-            if (readTemp(t)) {
+            int res = readTemp(t);
+            if (res == 1) {
                 _gotFirst = true;
                 _errCnt = 0;
                 value.valD = t;
                 regEvent(value.valD, "");
-            } else {
+            } else if (res == 0) {
                 if (_errCnt < 255) _errCnt++;
                                 if (_errCnt >= 3) {
                     sensorFailed("Sensor Ds18b20", "Error (CRC/нет ответа)");

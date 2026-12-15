@@ -16,6 +16,7 @@
 
 void safeStartInit();           // в начале setup()
 bool safeStartActive();         // плата запущена без конфигурации и сценария
+void safeStartOutputs();        // в безопасном режиме выставить выводы из настройки safePins
 void safeStartInUse();          // к плате обратились через /edit или /update, пока не перезагружаемся
 void safeStartConfigured();     // конфигурацию только что применили заново
 void safeStartLoop();           // каждый проход loop()

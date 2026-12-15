@@ -22,6 +22,7 @@ volatile uint8_t g_div = 2;          // 2 - интервал это период
 volatile bool g_perPeriod = true;
 volatile uint32_t g_pulseUs = 200;   // длительность импульса на управляющий электрод, мкс
 volatile uint8_t g_zcLevel = HIGH;   // ожидаемый уровень на входе в момент прерывания
+volatile uint8_t g_triacOn = HIGH;   // уровень, открывающий симистор (inv = 1 - LOW)
 uint8_t g_triacPin = 12;
 uint8_t g_zcPin = 14;
 
@@ -35,9 +36,9 @@ void IRAM_ATTR dimFireISR() {
         g_phase = 1;
         timer1_write(g_halfUs * 5);  // второе открытие ровно через полпериода
     }
-    digitalWrite(g_triacPin, HIGH);
+    digitalWrite(g_triacPin, g_triacOn);
     delayMicroseconds(g_pulseUs);
-    digitalWrite(g_triacPin, LOW);
+    digitalWrite(g_triacPin, !g_triacOn);
 }
 
 // Импульс детектора нуля: взводим таймер на угол открытия
@@ -63,14 +64,23 @@ void IRAM_ATTR dimZcISR() {
 class Dimmer8266 : public IoTItem {
    private:
     int _zc = 0, _triac = 12, _edge = 1, _minPwr = 40, _shift = 500, _mains = 50, _mode = 1, _pulse = 200;
+    int _inv = 0;
+    float _failPwr = 100;    // мощность, если пришло не число (nan): например, обрыв датчика в формуле сценария
+    int _zcHold = 0;         // 1 - без импульсов детектора нуля держать симистор открытым (полная мощность)
     uint32_t _lastCount = 0;
+    uint32_t _seenCount = 0;
+    unsigned long _zcAt = 0, _checkAt = 0;
+    bool _zcLost = false;
+
+    void triacOff() { digitalWrite(_triac, _inv ? HIGH : LOW); }
 
     void applyPower(float v) {
+        if (isnan(v)) v = _failPwr;
         if (v < 0) v = 0;
         if (v > 100) v = 100;
         if (v < 1) {
             g_pm = 0;  // выключено
-            digitalWrite(_triac, LOW);
+            triacOff();
         } else {
             float eff = _minPwr + v * (100 - _minPwr) / 100.0f;  // 1..100% -> minPwr..100%
             g_pm = (uint32_t)(eff * 10);
@@ -89,6 +99,9 @@ class Dimmer8266 : public IoTItem {
         jsonRead(parameters, "mains", _mains);
         jsonRead(parameters, "mode", _mode);
         jsonRead(parameters, "pulse", _pulse);
+        jsonRead(parameters, "inv", _inv, false);
+        jsonRead(parameters, "failPwr", _failPwr, false);
+        jsonRead(parameters, "zcHold", _zcHold, false);
         if (_pulse < 20 || _pulse > 1000) _pulse = 200;
         g_pulseUs = _pulse;
         if (_mains < 40 || _mains > 70) _mains = 50;
@@ -104,9 +117,12 @@ class Dimmer8266 : public IoTItem {
         g_dtLo = g_perPeriod ? 14000 : 7000;
         g_dtHi = g_perPeriod ? 26000 : 13000;
         g_zcLevel = _edge ? HIGH : LOW;
+        g_triacOn = _inv ? LOW : HIGH;
 
+        triacOff();  // уровень задаём до включения выхода, чтобы симистор не открылся на мгновение
         pinMode(_triac, OUTPUT);
-        digitalWrite(_triac, LOW);
+        triacOff();
+        _zcAt = millis();
         pinMode(_zc, _zc == 0 ? INPUT : INPUT_PULLUP);
 
         applyPower(value.valD);
@@ -125,6 +141,35 @@ class Dimmer8266 : public IoTItem {
         SerialPrint("i", F("Dimmer8266"), String(F("ZC импульсов: ")) + String(cnt) + F(", полупериод, мкс: ") + String(g_halfUs));
     }
 
+    // Детектор нуля: без его импульсов симистор не открывается, а значение показывает, что вентилятор крутится
+    void loop() {
+        IoTItem::loop();
+        unsigned long now = millis();
+        if (now - _checkAt < 250) return;
+        _checkAt = now;
+        uint32_t c = g_zcCount;
+        if (c != _seenCount) {
+            _seenCount = c;
+            _zcAt = now;
+            if (_zcLost) {
+                _zcLost = false;
+                SerialPrint("I", F("Dimmer8266"), F("импульсы детектора нуля появились"), _id);
+                if (_zcHold && g_pm) triacOff();  // дальше открывает прерывание
+            }
+            return;
+        }
+        if (g_pm == 0) {
+            _zcAt = now;  // при нулевой мощности импульсы не нужны
+            return;
+        }
+        if (now - _zcAt < 1000) return;
+        if (!_zcLost) {
+            _zcLost = true;
+            SerialPrint("E", F("Dimmer8266"), _zcHold ? F("нет импульсов детектора нуля, симистор открыт постоянно") : F("нет импульсов детектора нуля, симистор не открывается"), _id);
+        }
+        if (_zcHold) digitalWrite(_triac, g_triacOn);
+    }
+
     void setValue(const IoTValue& Value, bool genEvent = true) {
         value = Value;
         applyPower(value.valD);
@@ -135,7 +180,7 @@ class Dimmer8266 : public IoTItem {
         detachInterrupt(digitalPinToInterrupt(_zc));
         timer1_disable();
         g_pm = 0;
-        digitalWrite(_triac, LOW);
+        triacOff();
     }
 };
 

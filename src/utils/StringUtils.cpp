@@ -114,12 +114,9 @@ uint16_t hexStringToUint16(const String& hex) {
     return 0;
 }
 
+// Цвет RGBW занимает все 32 бита: раньше всё больше 0xFFFFFF превращалось в 0
 uint32_t hexStringToUint32(const String& hex) {
-    uint32_t tmp = strtol(hex.c_str(), NULL, 0);
-    if (tmp >= 0x0000 && tmp <= 0xFFFFFF) {
-        return tmp;
-    }
-    return 0;
+    return strtoul(hex.c_str(), NULL, 0);
 }
 
 size_t itemsCount2(String str, const String& separator) {
@@ -175,20 +172,26 @@ String floatText(float value) {
     return String(buf);
 }
 
+// Число ли это. Минус только первым: раньше дата «2026-12-14» считалась числом 2026, а «1-2» - числом 1.
+// Пустая строка по-прежнему число 0: на этом держатся переменные с пустым начальным значением
 boolean isDigitDotCommaStr(const String& str) {
+    if (str.length() == 0) return true;
     bool dotCountWas = false;
+    bool digitWas = false;
     for (size_t i = 0; i < str.length(); i++) {
         char latter = str.charAt(i);
-        //если символ не цифра и не точка и не тире
-        if (!isDigit(latter) && latter != '.' && latter != '-') {
-            return false;
-        }
-        if (latter == '.') {    // проверяем на две точки, чтоб исключить дату
+        if (isDigit(latter)) {
+            digitWas = true;
+        } else if (latter == '-') {
+            if (i != 0) return false;
+        } else if (latter == '.') {  // проверяем на две точки, чтоб исключить дату
             if (dotCountWas) return false;
             dotCountWas = true;
+        } else {
+            return false;
         }
     }
-    return true;
+    return digitWas;
 }
 
 String prettyBytes(size_t size) {

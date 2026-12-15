@@ -23,6 +23,7 @@ boolean RouterFind(std::vector<String> jArray);
 #else
 void handleScanResults();
 void WiFiUtilsItit();
+void wifiEventsLoop();  // события Wi-Fi, отмеченные обработчиком, обрабатываются здесь, из loop()
 void connectToNextNetwork();
 void checkConnection();
 void ScanAsync();

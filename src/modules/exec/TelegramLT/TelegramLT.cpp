@@ -26,28 +26,42 @@ static String tgltUrlEncode(const String &s) {
     return out;
 }
 
+// Имя сервера из TGLT_RELAY_URL проверяем с коротким ожиданием. Если интернета нет, DNS без этого ждал бы
+// до 10 с, и всё это время плата ничего бы не делала. Успешный ответ DNS запоминается, и HTTPClient его не ждёт
+static bool tgltServerFound() {
+#ifdef ESP8266
+    String url(TGLT_RELAY_URL);
+    int from = url.indexOf(F("://"));
+    from = from < 0 ? 0 : from + 3;
+    int to = url.indexOf('/', from);
+    String host = url.substring(from, to < 0 ? url.length() : to);
+    int colon = host.indexOf(':');
+    if (colon >= 0) host.remove(colon);
+    IPAddress ip;
+    return WiFi.hostByName(host.c_str(), ip, 2000) == 1;
+#else
+    return true;
+#endif
+}
+
 class TelegramLT : public IoTItem {
    public:
     String _prevMsg = "";
     String _token;   // ключ клиента для моста
     String _chatID;  // не используется мостом, оставлен для совместимости
     unsigned long _minInterval = 10000;  // минимальный интервал между отправками, мс
-    unsigned long _lastSend = 0;
-    bool _sentOnce = false;
 
-    // последнее недоставленное сообщение, повторяется из loop()
-    static const uint8_t RETRY_MAX = 3;
-    String _retryMsg = "";
-    uint8_t _retryLeft = 0;  // сколько попыток осталось, 0 - повторять нечего
-    unsigned long _retryStart = 0;
-    unsigned long _retryDelay = 0;
-
-    void scheduleRetry(const String &msg, uint8_t attempts, unsigned long delayMs) {
-        _retryMsg = attempts ? msg : String("");
-        _retryLeft = attempts;
-        _retryStart = millis();
-        _retryDelay = delayMs;
-    }
+    // Сообщения ждут отправки в очереди. Раньше второе сообщение за 10 с молча выбрасывалось, и тревога могла пропасть.
+    // Одинаковые сообщения в очередь второй раз не попадают, поэтому сценарий, который шлёт одно и то же часто,
+    // очередь не забьёт
+    static const uint8_t QUEUE_MAX = 5;
+    static const uint8_t TRIES_MAX = 4;
+    static const unsigned long PAUSE_NO_SERVER = 300000UL;  // сервер недоступен: следующая попытка через 5 минут
+    std::vector<String> _queue;
+    uint8_t _tries = 0;            // сколько раз пробовали отправить первое сообщение очереди
+    unsigned long _lastTry = 0;
+    unsigned long _wait = 0;       // сколько ждать после _lastTry до следующей попытки
+    bool _fullLogged = false;
 
     TelegramLT(String parameters) : IoTItem(parameters) {
         jsonRead(parameters, "token", _token);
@@ -59,27 +73,33 @@ class TelegramLT : public IoTItem {
     }
 
     void sendTelegramMsg(bool often, String msg) {
-        if (_sentOnce && (millis() - _lastSend) < _minInterval) return;  // слишком часто: сообщение пропускается
-        if (!often && (_prevMsg == msg || (_retryLeft && _retryMsg == msg))) return;  // уже доставлено или ждёт повторной отправки
-        if (!isNetworkActive()) {
-            scheduleRetry(msg, RETRY_MAX, 0);  // отправим, когда появится сеть
+        if (!often && _prevMsg == msg) return;  // уже доставлено
+        for (auto &m : _queue)
+            if (m == msg) return;  // уже ждёт отправки
+        if (_queue.size() >= QUEUE_MAX) {
+            if (!_fullLogged) SerialPrint("E", F("Telegram"), String(F("очередь заполнена, сообщение не отправлено: ")) + msg);
+            _fullLogged = true;
             return;
         }
-        _sentOnce = true;
-        _lastSend = millis();
-        if (!postMsg(msg)) scheduleRetry(msg, RETRY_MAX, 30000UL);
+        _fullLogged = false;
+        _queue.push_back(msg);
+        trySend();
     }
 
-    // отправка с ожиданием ответа, true - сервер подтвердил доставку
-    bool postMsg(const String &msg) {
+    // 1 - сервер подтвердил доставку, 0 - сервер ответил ошибкой, -1 - сервер недоступен
+    int postMsg(const String &msg) {
+        if (!tgltServerFound()) {
+            SerialPrint("E", F("Telegram"), F("сервер не найден (нет интернета?)"));
+            return -1;
+        }
         WiFiClient client;
         HTTPClient http;
-        http.setTimeout(8000);
+        http.setTimeout(3000);  // соединение и ожидание ответа: дольше плата стоять не должна
         http.begin(client, TGLT_RELAY_URL);
         http.addHeader(F("Content-Type"), F("application/x-www-form-urlencoded"));
         String httpRequestData = String(F("url=https://api.telegram.org/bot")) + _token + F("/sendmessage?chat_id=") + _chatID + "&text=" + tgltUrlEncode(msg);
         int httpResponseCode = http.POST(httpRequestData);
-        String payload = http.getString();
+        String payload = httpResponseCode > 0 ? http.getString() : String();
         http.end();
         SerialPrint("<-", F("Telegram"), "chat ID: " + _chatID + ", msg: " + msg);
         SerialPrint("->", F("Telegram"), "chat ID: " + _chatID + F(", server: ") + httpResponseCode);
@@ -91,21 +111,32 @@ class TelegramLT : public IoTItem {
             Serial.printf_P(PSTR("Telegram error, msg from server: %s\n"), payload.c_str());
         value.valD = ok ? 1 : 0;
         regEvent(value.valD, payload);
-        return ok;
+        return ok ? 1 : (httpResponseCode > 0 ? 0 : -1);
+    }
+
+    void trySend() {
+        if (_queue.empty()) return;
+        if (_lastTry && millis() - _lastTry < max(_wait, _minInterval)) return;
+        if (!isNetworkActive()) return;  // отправим, когда появится сеть
+        _lastTry = millis();
+        if (!_lastTry) _lastTry = 1;
+        int res = postMsg(_queue[0]);
+        if (res == 1) {
+            _tries = 0;
+            _wait = 0;
+        } else {
+            _tries++;
+            _wait = res < 0 ? PAUSE_NO_SERVER : 30000UL * _tries;
+            if (_tries < TRIES_MAX) return;
+            SerialPrint("E", F("Telegram"), String(F("message not delivered: ")) + _queue[0]);
+            _tries = 0;
+        }
+        _queue.erase(_queue.begin());
     }
 
     void loop() {
         IoTItem::loop();
-        if (!_retryLeft || millis() - _retryStart < _retryDelay) return;
-        if (!isNetworkActive() || (_sentOnce && millis() - _lastSend < _minInterval)) return;
-
-        String msg = _retryMsg;
-        uint8_t left = _retryLeft - 1;
-        unsigned long nextDelay = _retryDelay ? _retryDelay * 2 : 30000UL;
-        bool ok = postMsg(msg);
-        if (ok) left = 0;
-        else if (!left) SerialPrint("E", F("Telegram"), String(F("message not delivered: ")) + msg);
-        scheduleRetry(msg, left, nextDelay);
+        trySend();
     }
 
     IoTValue execute(String command, std::vector<IoTValue> &param) {

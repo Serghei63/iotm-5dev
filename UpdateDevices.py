@@ -255,10 +255,10 @@ def disabled_elements(near):
     on, off = set(), set()
     path = os.path.join(near, "flashProfile.json")
     try:
-        with open(path if os.path.isfile(path) else os.path.join(ROOT, "myProfile.json"), encoding="utf-8") as f:
+        with open(path if os.path.isfile(path) else os.path.join(ROOT, "myProfile.json"), encoding="utf-8-sig") as f:
             modules = [m for section in json.load(f)["modules"].values() for m in section]
         for module in modules:
-            with open(os.path.join(ROOT, module["path"], "modinfo.json"), encoding="utf-8") as f:
+            with open(os.path.join(ROOT, module["path"], "modinfo.json"), encoding="utf-8-sig") as f:
                 (on if module["active"] else off).update(item.get("subtype") for item in json.load(f)["configItem"])
     except (OSError, ValueError, KeyError):
         pass
@@ -285,11 +285,16 @@ class Firmware:
 
 
 def newest(board, given):
-    """Самая новая сборка для платы: (время, файл). Файл пустой - сборок нет"""
+    """Сборка для платы: (время, файл). Файл пустой - сборок нет.
+    Первой берётся сборка Configurator из firmware/: рядом с ней лежат items.json и flashProfile.json именно этой сборки.
+    Сборка из VS Code или старая из iotm/ могла оказаться новее и молча уйти на плату с файлами от другой платы"""
     if given:
         paths = [given, os.path.join(given, "firmware.bin"), os.path.join(given, board, "firmware.bin")]
     else:
-        paths = [os.path.join(READY, board, "firmware.bin"), os.path.join(ROOT, ".pio", "build", board, "firmware.bin")]
+        ready = os.path.join(READY, board, "firmware.bin")
+        if os.path.isfile(ready):
+            return os.path.getmtime(ready), ready
+        paths = [os.path.join(ROOT, ".pio", "build", board, "firmware.bin")]
         paths += glob.glob(os.path.join(glob.escape(ROOT), "iotm", board, "*", "firmware.bin"))
     return max(((os.path.getmtime(p), p) for p in paths if os.path.isfile(p)), key=lambda build: build[0], default=(0, ""))
 
@@ -637,7 +642,8 @@ class Update:
         say("  Копирую файлы с устройства...", end=" ")
         files = {}
         for name, size in self.device.list().items():
-            data = self.fetch(name, size, strict)
+            # журналы графиков устройство удаляет само, файл мог пропасть между списком и чтением: обновление из-за этого не останавливаем
+            data = self.fetch(name, size, strict and not name.startswith("/lg/"))
             if data is None:
                 continue
             files[name] = data
@@ -774,8 +780,10 @@ class Update:
                     self.reboot()
                     self.end()
                 raise Stop("Устройство не смогло обратиться к этому компьютеру, на нём ничего не изменилось.\n"
-                           "  1. Разрешите Python доступ к частным сетям в окне брандмауэра Windows. Если окно не появилось, найдите в поиске\n"
+                           "  1. Разрешите Python доступ к сети в окне брандмауэра Windows. Если окно не появилось, найдите в поиске\n"
                            "     Windows «Разрешение взаимодействия с приложением через брандмауэр» и отметьте там Python.\n"
+                           "     Если ваша сеть Wi-Fi в Windows отмечена как общедоступная, отметьте и столбец «Общедоступные» (или сделайте сеть частной).\n"
+                           "     python.exe и pythonw.exe разрешаются отдельно: в списке могут быть обе строки.\n"
                            "  2. Закройте вкладки браузера с этим устройством.\n"
                            "  3. Повторите обновление.\n"
                            "  Если доступ уже разрешён, устройству может не хватать памяти: " + light_hint())
@@ -874,6 +882,8 @@ class Update:
         mine = {n: d for n, d in self.files.items() if web or not is_web_file(n)}
         for _ in range(3):
             now = device.list()
+            # журнал графика, которого на устройстве уже нет, оно удалило само: возвращать его незачем
+            mine = {n: d for n, d in mine.items() if not n.startswith("/lg/") or n in now}
             bad = [n for n, d in mine.items() if (n in now or n in USER_FILES or not short) and not same_file(n, d, device.read(n) if n in now else None)]
             if not bad:
                 return restart
@@ -887,7 +897,8 @@ class Update:
             for name in bad:
                 if name in USER_FILES or not short:
                     device.write(name, mine[name])
-        raise Stop("Не удалось вернуть файлы: %s. Загрузите их вручную через http://%s/edit из папки %s" % (", ".join(bad), device.ip, os.path.relpath(self.home, ROOT)))
+        raise Stop("Не удалось вернуть файлы: %s. Запустите обновление этого устройства ещё раз: файлы из копии вернутся сами. "
+                   "Копия лежит в папке %s. Загрузить их вручную можно через http://%s/edit, когда на устройстве уже есть файлы интерфейса" % (", ".join(bad), os.path.relpath(self.home, ROOT), device.ip))
 
     def send_web(self):
         device, files = self.device, web_files(self.firmware.near)
@@ -1480,7 +1491,8 @@ class Window:
         """Последний вопрос перед началом"""
         text, quick = "Обновить %s?\n" % count(len(updates), "устройство", "устройства", "устройств"), True
         for u in updates:
-            what = "%s → сборка от %s" % (u.device.version, u.firmware.time.strftime("%d.%m.%Y %H:%M"))
+            where = os.path.relpath(u.firmware.path, ROOT) if os.path.splitdrive(u.firmware.path)[0].lower() == os.path.splitdrive(ROOT)[0].lower() else u.firmware.path
+            what = "%s → сборка от %s (%s)" % (u.device.version, u.firmware.time.strftime("%d.%m.%Y %H:%M"), where)
             if u.resumed:
                 what = "закончить прошлое обновление"
             elif u.installed():

@@ -88,6 +88,11 @@ boolean mqttConnect() {
     // setLedStatus(LED_FAST);
 
     mqtt.setServer(mqttServer.c_str(), mqttPort);
+    // Библиотека молча выбрасывает входящие сообщения длиннее буфера (по умолчанию 256 байт вместе с топиком).
+    // Длинные JSON приходят во внешних подписках, им буфер побольше
+    bool external = false;
+    for (auto item : IoTItems) external = external || item->getSubtype() == F("ExternalMQTT");
+    mqtt.setBufferSize(external ? 1024 : 512);
 
     if (!mqtt.connected()) {
         bool connected = false;
@@ -245,7 +250,13 @@ void mqttCallback(char* topic, uint8_t* payload, size_t length) {
         (*it)->onMqttRecive(topicStr, payloadStr);
     }
 
-    if (payloadStr.startsWith("HELLO")) {
+    // Тему сверяем целиком: раньше слово control, event или order искалось в любом месте темы, и внешняя тема
+    // home/boiler_control принималась как команда, а HELLO в начале любого значения заставлял заново отправить всё
+    String prefix = mqttPrefix + "/";
+    bool ours = topicStr.startsWith(prefix);
+    String kind = ours ? topicPart(topicStr, 2) : String();
+
+    if (topicStr == mqttPrefix && payloadStr.startsWith("HELLO")) {
         SerialPrint("i", F("MQTT"), F("Full update"));
 
         // публикация всех виджетов
@@ -275,7 +286,7 @@ void mqttCallback(char* topic, uint8_t* payload, size_t length) {
 #endif
     }
 
-    else if (topicStr.indexOf(F("control")) != -1) {
+    else if (topicStr.startsWith(mqttRootDevice + "/") && topicStr.endsWith(F("/control"))) {
         String key = topicPart(topicStr, 1);
 
         String valueIfJson = "";  // проверяем формат, если json то берем статус, иначе - как есть
@@ -288,7 +299,7 @@ void mqttCallback(char* topic, uint8_t* payload, size_t length) {
     }
 
     // здесь мы получаем события с других устройств, которые потом проверяются в сценариях этого устройства
-    else if (topicStr.indexOf("event") != -1) {
+    else if (kind == F("event")) {
         if (!sysConfig.mqttin) {
             return;
         }
@@ -303,7 +314,7 @@ void mqttCallback(char* topic, uint8_t* payload, size_t length) {
 
     // здесь мы получаем прямые команды которые сразу выполнятся на этом устройстве
     // необходимо для тех кто хочет управлять своим устройством из mqtt
-    else if (topicStr.indexOf("order") != -1) {
+    else if (kind == F("order")) {
         if (!sysConfig.mqttin) {
             return;
         }

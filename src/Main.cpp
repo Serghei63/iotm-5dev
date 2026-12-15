@@ -164,8 +164,11 @@ void setup() {
     }
     // настраиваем микроконтроллер
     // после нескольких сбоев подряд запускаемся без конфигурации и сценария, чтобы до платы можно было добраться
-    if (safeStartActive()) jsonWriteInt(errorsHeapJson, F("safe"), 1);
-    else configure("/config.json");
+    if (safeStartActive()) {
+        jsonWriteInt(errorsHeapJson, F("safe"), 1);
+        safeStartOutputs();
+    } else
+        configure("/config.json");
 
     stopErrorMarker(SETUPCONF_ERRORMARKER);
 
@@ -272,6 +275,7 @@ void setup() {
 
 void loop() {
 #if defined(WIFI_ASYNC)
+    wifiEventsLoop();
     static bool udpFirstFlag = true;
     // Перенесли после получения IP, так как теперь работа WiFi асинхронная
     if (isNetworkActive() && udpFirstFlag) {

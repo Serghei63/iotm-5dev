@@ -1,5 +1,6 @@
 #include "EspFileSystem.h"
 #include "Global.h"
+#include "ESPConfiguration.h"
 #if defined(esp32c6_4mb) || defined(esp32c6_8mb)
 #include "esp_mac.h"
 #endif
@@ -21,6 +22,9 @@ static bool readJsonFile(const String& name, size_t maxSize, String& text)
 {
     text = readFile(name, maxSize);
     text.replace("\r\n", "");
+    // Блокнот сохраняет файл с меткой BOM, а перед скобкой бывают пробел или перевод строки
+    if (text.startsWith("\xEF\xBB\xBF")) text.remove(0, 3);
+    text.trim();
     if (text.startsWith("{")) return true;
     if (FileFS.exists(filepath(name))) SerialPrint("E", F("FS"), name + F(" not loaded"));
     return false;
@@ -30,17 +34,21 @@ static bool readJsonFile(const String& name, size_t maxSize, String& text)
 // собирало весь файл значений заново, теперь это делается одним проходом перед записью
 static std::vector<std::pair<String, String>> unsavedValues;
 
-void globalVarsSync()
+// Файл настроек есть, но при включении не прочитался (испорчен, слишком большой, сохранён с ошибкой). Тогда в памяти
+// почти пустые настройки, и записать их поверх файла значит потерять сеть и всё остальное. Файл же ещё можно исправить
+static bool settingsLoaded = false;
+
+void settingsAccepted() { settingsLoaded = true; }
+
+// Если файл не прочитался, остаются прежние значения: настройки в памяти - единственная верная копия
+static bool loadSettings()
 {
-    // Если файл не прочитался, остаются прежние значения: настройки в памяти - единственная верная копия
     String text;
-    if (readJsonFile(F("settings.json"), SETTINGS_MAX_SIZE, text)) settingsFlashJson = std::move(text);
+    bool ok = readJsonFile(F("settings.json"), SETTINGS_MAX_SIZE, text);
+    if (ok) settingsFlashJson = std::move(text);
+    settingsLoaded = ok || !FileFS.exists(filepath(F("settings.json")));
     sysConfigRefresh();
 
-    unsavedValues.clear();  // перед чтением файла несохранённых значений нет: их записывает saveValuesNow()
-    if (readJsonFile(F("values.json"), SETTINGS_MAX_SIZE, text)) valuesFlashJson = std::move(text);
-    if (!valuesFlashJson.startsWith("{")) valuesFlashJson = "{}";
-    valuesSavedHash = hashFNV1a(valuesFlashJson);
     mqttPrefix = jsonReadStr(settingsFlashJson, F("mqttPrefix"));
     jsonWriteStr_(settingsFlashJson, "id", chipId);
 
@@ -54,10 +62,31 @@ void globalVarsSync()
 #endif
     // это не используется - удалить в последствии
     jsonWriteStr_(settingsFlashJson, "root", mqttRootDevice);
+    return ok;
+}
+
+bool reloadSettings()
+{
+    return loadSettings();
+}
+
+void globalVarsSync()
+{
+    loadSettings();
+
+    String text;
+    unsavedValues.clear();  // перед чтением файла несохранённых значений нет: их записывает saveValuesNow()
+    if (readJsonFile(F("values.json"), SETTINGS_MAX_SIZE, text)) valuesFlashJson = std::move(text);
+    if (!valuesFlashJson.startsWith("{")) valuesFlashJson = "{}";
+    valuesSavedHash = hashFNV1a(valuesFlashJson);
 }
 
 void syncSettingsFlashJson()
 {
+    if (!settingsLoaded) {
+        SerialPrint("E", F("FS"), F("settings.json не прочитался при включении, поэтому не перезаписан. Исправьте файл или сохраните настройки на странице"));
+        return;
+    }
     writeFile(F("settings.json"), settingsFlashJson);
 }
 
@@ -74,6 +103,37 @@ void storeValue(const String& key, const String& value)
     unsavedValues.emplace_back(key, value);
 }
 
+// values.json только рос: значения удалённых и переименованных элементов оставались навсегда, а при 4 КБ сохранение
+// останавливалось совсем. Чистим, только когда файл подходит к пределу: если какой-то элемент конфигурации временно
+// не создался, его значение без нужды не теряется
+void pruneValues()
+{
+    if (valuesFlashJson.length() < SETTINGS_MAX_SIZE * 3 / 4) return;
+    std::vector<String> ids;
+    for (auto item : IoTItems)
+        if (item->iAmLocal) ids.push_back(item->getID());
+    if (ids.empty()) return;  // конфигурация не загрузилась: чистить не по чему
+    size_t removed = 0;
+    bool ok = jsonUpdate(valuesFlashJson, [&](JsonDocument& doc) {
+        if (!doc.is<JsonObject>()) return;
+        std::vector<String> gone;
+        for (JsonPair kv : doc.as<JsonObject>()) {
+            String key = kv.key().c_str();
+            bool used = false;
+            for (auto& id : ids) used = used || key == id || key == String(F("rt_")) + id;  // rt_ - моточасы Runtime
+            if (!used) gone.push_back(key);
+        }
+        for (auto& key : gone) doc.remove(key);
+        removed = gone.size();
+    }, 0);
+    if (ok && removed) {
+        needSaveValues = true;
+        SerialPrint("i", F("FS"), String(F("values.json: убраны значения удалённых элементов: ")) + String(removed));
+    }
+}
+
+static bool valuesFailLogged = false;
+
 // если памяти не хватило, значения остаются в списке, и попытка повторится при следующем сохранении
 static bool applyUnsavedValues()
 {
@@ -86,14 +146,20 @@ static bool applyUnsavedValues()
     }, extra);
     if (ok) {
         unsavedValues.clear();
-        unsavedValues.shrink_to_fit();
+        valuesFailLogged = false;
+    } else if (!valuesFailLogged) {
+        valuesFailLogged = true;
+        SerialPrint("E", F("FS"), String(F("values.json: значения не сохраняются, файл слишком велик или мало памяти. Размер ")) + valuesFlashJson.length());
     }
     return ok;
 }
 
 void syncValuesFlashJson()
 {
-    if (!applyUnsavedValues()) return;
+    if (!applyUnsavedValues()) {
+        valuesSavedAt = millis();  // следующая попытка через интервал, а не каждую секунду
+        return;
+    }
     // Элемент мог получить прежнее значение, или оно успело измениться и вернуться: записывать то же самое незачем
     uint32_t hash = hashFNV1a(valuesFlashJson);
     if (hash == valuesSavedHash) {

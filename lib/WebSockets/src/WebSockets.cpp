@@ -457,6 +457,15 @@ void WebSockets::handleWebsocketCb(WSclient_t * client) {
     }
 
     if(header->payloadLen > 0) {
+#if defined(ESP8266)
+        // IoTManager: сообщение до 15 КБ при 40 КБ свободной памяти оставило бы без памяти всё остальное
+        // (очередь отправки страницам, MQTT, сам обработчик сообщения). Лучше отказать, страница сообщит об ошибке
+        if(ESP.getMaxFreeBlockSize() < header->payloadLen + 1 + 4096) {
+            DEBUG_WEBSOCKETS("[WS][%d][handleWebsocket] not enough memory for payload %d!\n", client->num, header->payloadLen);
+            clientDisconnect(client, 1011);
+            return;
+        }
+#endif
         // if text data we need one more
         payload = (uint8_t *)malloc(header->payloadLen + 1);
 

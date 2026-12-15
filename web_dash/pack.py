@@ -127,5 +127,10 @@ for d in DIRS:
     if not n:
         html, n = re.subn(r'([ \t]*)(<script defer src="/build/bundle\.js[^>]*></script>)', lambda m: m.group(0) + "\n" + m.group(1) + tag, html)
     assert n == 1, path
+    # Метки у bundle.js и bundle.css раньше меняли вручную. Если забыть, браузер год работал бы со старой версией
+    for name, ext in (("bundle.js", "js"), ("bundle.css", "css")):
+        gz = os.path.join(root, d, "build", name + ".gz")
+        if os.path.isfile(gz):
+            html = re.sub(r'(/build/bundle\.%s)\?[0-9a-zA-Z]+' % ext, lambda m: "%s?%08x" % (m.group(1), zlib.crc32(read(gz))), html)
     with open(path, "wb") as f:
         f.write(html.encode("utf-8"))
