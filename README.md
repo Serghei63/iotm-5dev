@@ -244,3 +244,57 @@ The logic of each device is configured using scripts. They are needed in order t
 ## Acknowledgements
 
 - **Artret** ([Telegram: Stari4ok8](https://t.me/Stari4ok8)) - ideas and code for the scenario engine optimization in version 5: scenarios are parsed into an AST once instead of on every event, element IDs are matched by hash, and the event and command queues use ring buffers.
+
+## Добавлено @Serghei63 ( Работа со временем)
+
+## Работа с датами, временем и метками времени (Timestamp) в сценариях
+
+В движок сценариев добавлены системные функции для получения месяца и дня недели, а также для расчёта разницы между датами через метки времени:
+
+### Текстовые и числовые функции даты
+* **`getMonthText()`** — возвращает название текущего месяца текстом (например, `"Декабрь"`).
+* **`getWeekday()`** — возвращает порядковый номер текущего дня недели числом.
+* **`getWeekdayText()`** — возвращает название текущего дня недели текстом (например, `"Среда"`).
+
+### Метки времени (Timestamp)
+* **`getUnixTime()`** — возвращает текущее время в секундах (относительно базовой эпохи `1700000000` для сохранения точности до 1 секунды в 32-битных числах сценария).
+* **`dateToUnix("ДД.ММ.ГГГГ ЧЧ:ММ:СС")`** — переводит строку с датой в секунды. Поддерживает полную запись (`"25.12.2026 14:30:00"`), дату с часами и минутами (`"25.12.2026 14:30"`) или только дату (`"25.12.2026"`, время принимается как `00:00:00`).
+* **`unixToDate(ts [, режим])`** — преобразует метку времени `ts` обратно в читаемую строку. Без второго параметра (или с `0`) возвращает `"ДД.ММ.ГГГГ ЧЧ:ММ:СС"`, при передаче `1` вторым аргументом — короткую дату `"ДД.ММ.ГГГГ"`.
+
+### Примеры использования в сценарии (`scenario.txt`)
+
+```text
+# 1. Формирование красивого сообщения с днём недели и месяцем
+if (onStart == 1) then {
+    tg.sendMsg("Сегодня: " + getWeekdayText() + ", " + getDay() + " " + getMonthText())
+}
+
+# 2. Подсчёт времени работы или простоя (разница между двумя моментами)
+if (pump == 1) then {
+    start_ts = getUnixTime()
+}
+
+if (pump == 0) then {
+    diff_sec = getUnixTime() - start_ts
+    diff_min = diff_sec / 60
+    diff_hours = diff_sec / 3600
+}
+
+# 3. Проверка, сколько дней прошло или осталось до заданной даты
+t1 = dateToUnix("01.12.2026 00:00:00")
+t2 = dateToUnix("16.12.2026 12:00:00")
+days_diff = (t2 - t1) / 86400          # Результат: 15.5 дней
+
+days_left = (dateToUnix("01.01.2027") - getUnixTime()) / 86400
+
+# 4. Расчёт будущей даты (например, +7 дней = 604800 секунд до обслуживания)
+next_service_ts = getUnixTime() + 604800
+next_service_full = unixToDate(next_service_ts)      # "23.12.2026 10:50:00"
+next_service_date = unixToDate(next_service_ts, 1)   # "23.12.2026"
+
+# 5. Отправка времени события в Telegram
+if (alarm == 1) then {
+    alarm_ts = getUnixTime()
+    tg.sendMsg("Сработал датчик: " + unixToDate(alarm_ts) + " (" + getWeekdayText() + ")")
+}
+```

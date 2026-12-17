@@ -1,7 +1,9 @@
 #include "DebugTrace.h"
+
 #if defined(RESTART_DEBUG_INFO)
-// #ifdef RESTART_DEBUG_INFO
+
 __NOINIT_ATTR static re_restart_debug_t _debug_info;
+__NOINIT_ATTR int8_t bootloop_panic_count;
 
 #include "esp_debug_helpers.h"
 #include "esp_types.h"
@@ -10,11 +12,8 @@ __NOINIT_ATTR static re_restart_debug_t _debug_info;
 #include "soc/soc_memory_layout.h"
 #include "soc/cpu.h"
 
-// RU: Размер буфера для конвертации даты и времeни в строку
 #define CONFIG_FORMAT_STRFTIME_BUFFER_SIZE 32
-#define CONFIG_FORMAT_STRFTIME_DTS_BUFFER_SIZE 20 // YYYY.MM.DD HH:NN:SS + \n
-
-// RU: Форматы даты и времени
+#define CONFIG_FORMAT_STRFTIME_DTS_BUFFER_SIZE 20
 #define CONFIG_FORMAT_DTS "%d.%m.%Y %H:%M:%S"
 
 void IRAM_ATTR debugHeapUpdate()
@@ -26,7 +25,7 @@ void IRAM_ATTR debugHeapUpdate()
   {
     _debug_info.heap_free_min = _new_free_min;
     _debug_info.heap_min_time = time(nullptr);
-  };
+  }
 }
 
 void IRAM_ATTR debugBacktraceUpdate()
@@ -35,10 +34,8 @@ void IRAM_ATTR debugBacktraceUpdate()
   esp_backtrace_get_start(&(stk_frame.pc), &(stk_frame.sp), &(stk_frame.next_pc));
   _debug_info.backtrace[0] = esp_cpu_process_stack_pc(stk_frame.pc);
 
-  bool corrupted = (esp_stack_ptr_is_sane(stk_frame.sp) &&
-                    esp_ptr_executable((void *)esp_cpu_process_stack_pc(stk_frame.pc)))
-                       ? false
-                       : true;
+  bool corrupted = !(esp_stack_ptr_is_sane(stk_frame.sp) &&
+                     esp_ptr_executable((void *)esp_cpu_process_stack_pc(stk_frame.pc)));
 
   uint8_t i = CONFIG_RESTART_DEBUG_STACK_DEPTH;
   while (i-- > 0 && stk_frame.next_pc != 0 && !corrupted)
@@ -46,9 +43,9 @@ void IRAM_ATTR debugBacktraceUpdate()
     if (!esp_backtrace_get_next_frame(&stk_frame))
     {
       corrupted = true;
-    };
+    }
     _debug_info.backtrace[CONFIG_RESTART_DEBUG_STACK_DEPTH - i] = esp_cpu_process_stack_pc(stk_frame.pc);
-  };
+  }
 }
 
 void IRAM_ATTR debugUpdate()
@@ -59,50 +56,60 @@ void IRAM_ATTR debugUpdate()
 
 extern "C" void __wrap_esp_panic_handler(void *info)
 {
-
   debugHeapUpdate();
   debugBacktraceUpdate();
-  // Call the original panic handler function to finish processing this error (creating a core dump for example...)
-  __real_esp_panic_handler(info);
+  bootloop_panic_count += 1;
+  if (__real_esp_panic_handler)
+  {
+    __real_esp_panic_handler(info);
+  }
 }
 
-re_restart_debug_t debugGet()
+re_restart_debug_t debugGet(bool clearAfterRead)
 {
   re_restart_debug_t ret;
   memset(&ret, 0, sizeof(re_restart_debug_t));
   esp_reset_reason_t esp_reason = esp_reset_reason();
+
   if ((esp_reason != ESP_RST_UNKNOWN) && (esp_reason != ESP_RST_POWERON))
   {
-    uint8_t i = CONFIG_RESTART_DEBUG_STACK_DEPTH;
     ret = _debug_info;
     if (_debug_info.heap_total > heap_caps_get_total_size(MALLOC_CAP_DEFAULT))
     {
       memset(&ret, 0, sizeof(re_restart_debug_t));
-    };
-  };
-  memset(&_debug_info, 0, sizeof(re_restart_debug_t));
+      memset(&_debug_info, 0, sizeof(re_restart_debug_t));
+      return ret;
+    }
+  }
+
+  if (clearAfterRead)
+  {
+    memset(&_debug_info, 0, sizeof(re_restart_debug_t));
+  }
   return ret;
 }
 
 #define CONFIG_MESSAGE_TG_VERSION_DEF "! Устройство запущено\n\nИмя устройства:     %s\nПричина перезапуска: %s\nCPU0: %s\nCPU1: %s"
 #define CONFIG_MESSAGE_TG_VERSION_HEAP "! Устройство аварийно перезапущено !\n\nИмя устройства:     %s\nПричина перезапуска: %s\nCPU0: %s\nCPU1: %s\nHEAP: %s"
-#define CONFIG_MESSAGE_TG_VERSION_TRACE "! Устройство  аварийно перезапущено !\n\nИмя устройства:     %s\nПричина перезапуска: %s\nCPU0:  %s\nCPU1:  %s\nHEAP:  %s\nTRACE: %s"
+#define CONFIG_MESSAGE_TG_VERSION_TRACE "! Устройство аварийно перезапущено !\n\nИмя устройства:     %s\nПричина перезапуска: %s\nCPU0:  %s\nCPU1:  %s\nHEAP:  %s\nTRACE: %s"
 
-#define INFO_MESSAGE_DEBUG "By used -> USERPROFILE/.platformio/packages/toolchain-xtensa-esp32@8.4.0+2021r2-patch5/bin xtensa-esp32-elf-addr2line.exe -pfiaC -e .pio/build/esp32_4mb3f/firmware.elf Стэк_адресов"
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(esp32s3_n16r8) || defined(esp32s3_16mb)
+#define INFO_MESSAGE_DEBUG "By used -> xtensa-esp32s3-elf-addr2line.exe -pfiaC -e .pio/build/esp32s3_n16r8/firmware.elf Стэк_адресов"
+#else
+#define INFO_MESSAGE_DEBUG "By used -> xtensa-esp32-elf-addr2line.exe -pfiaC -e .pio/build/esp32_4mb3f/firmware.elf Стэк_адресов"
+#endif
 
 char *malloc_stringf(const char *format, ...)
 {
   char *ret = nullptr;
   if (format != nullptr)
   {
-    // get the list of arguments
     va_list args1, args2;
     va_start(args1, format);
     va_copy(args2, args1);
-    // calculate length of resulting string
     int len = vsnprintf(nullptr, 0, format, args1);
     va_end(args1);
-    // allocate memory for string
+
     if (len > 0)
     {
 #if USE_ESP_MALLOC
@@ -115,13 +122,9 @@ char *malloc_stringf(const char *format, ...)
         memset(ret, 0, len + 1);
         vsnprintf(ret, len + 1, format, args2);
       }
-      else
-      {
-        // rlog_e(tagHEAP, "Failed to format string: out of memory!");
-      };
-    };
+    }
     va_end(args2);
-  };
+  }
   return ret;
 }
 
@@ -135,15 +138,15 @@ static char *statesGetDebugHeap(re_restart_debug_t *debug)
     memset(&time_buffer, 0, CONFIG_FORMAT_STRFTIME_DTS_BUFFER_SIZE);
     strftime(time_buffer, CONFIG_FORMAT_STRFTIME_DTS_BUFFER_SIZE, CONFIG_FORMAT_DTS, &timeinfo);
 
-    double heapTotal = (double)debug->heap_total / 1024;
-    double heapFree = (double)debug->heap_free / 1024;
-    double heapFreeMin = (double)debug->heap_free_min / 1024;
+    double heapTotal = (double)debug->heap_total / 1024.0;
+    double heapFree = (double)debug->heap_free / 1024.0;
+    double heapFreeMin = (double)debug->heap_free_min / 1024.0;
 
     return malloc_stringf("Total %.1fkB ; Free %.1fkB (%.1f%%) ; FreeMin %.1fkB (%.1f%%) %s",
                           heapTotal,
                           heapFree, 100.0 * (heapFree / heapTotal),
                           heapFreeMin, 100.0 * (heapFreeMin / heapTotal), time_buffer);
-  };
+  }
   return nullptr;
 }
 
@@ -169,140 +172,173 @@ static char *statesGetDebugTrace(re_restart_debug_t *debug)
         else
         {
           backtrace = item;
-        };
+        }
         item = nullptr;
-      };
+      }
     }
     else
     {
       break;
     }
-  };
+  }
   return backtrace;
 }
 
 void printDebugTrace()
 {
-  // esp_register_shutdown_handler(debugUpdate);
-  re_restart_debug_t debug = debugGet();
+  re_restart_debug_t debug = debugGet(false);
   char *debug_heap = statesGetDebugHeap(&debug);
   char *debug_trace = nullptr;
+
+  String devName = jsonReadStr(settingsFlashJson, F("name"));
+  String rstReason = ESP_getResetReason();
+  String cpu0Reason = ESP32GetResetReason(0);
+  String cpu1Reason = ESP32GetResetReason(1);
+
   if (debug_heap)
   {
     debug_trace = statesGetDebugTrace(&debug);
     if (debug_trace)
     {
       Serial.printf(CONFIG_MESSAGE_TG_VERSION_TRACE,
-                    jsonReadStr(settingsFlashJson, F("name")), ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str(),
+                    devName.c_str(), rstReason.c_str(), cpu0Reason.c_str(), cpu1Reason.c_str(),
                     debug_heap, debug_trace);
-      //    free(debug_trace);
+      free(debug_trace);
     }
     else
     {
       Serial.printf(CONFIG_MESSAGE_TG_VERSION_HEAP,
-                    jsonReadStr(settingsFlashJson, F("name")), ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str(),
+                    devName.c_str(), rstReason.c_str(), cpu0Reason.c_str(), cpu1Reason.c_str(),
                     debug_heap);
-    };
-    //  free(debug_heap);
+    }
+    free(debug_heap);
   }
   else
   {
-    //            Serial.println("DEVICE START");
     Serial.printf(CONFIG_MESSAGE_TG_VERSION_DEF,
-                  jsonReadStr(settingsFlashJson, F("name")), ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str());
+                  devName.c_str(), rstReason.c_str(), cpu0Reason.c_str(), cpu1Reason.c_str());
   }
 
+  Serial.println();
   Serial.println(INFO_MESSAGE_DEBUG);
 }
 
 void sendDebugTraceAndFreeMemory(bool postMsg)
 {
-  // esp_register_shutdown_handler(debugUpdate);
-  re_restart_debug_t debug = debugGet();
+  static bool startupMsgSent = false;
+  static uint32_t netReadyTime = 0;
+
+  if (!postMsg)
+  {
+    debugGet(true);
+    startupMsgSent = true;
+    return;
+  }
+
+  if (startupMsgSent)
+  {
+    return;
+  }
+
+  if (!isNetworkActive() || !tlgrmItem)
+  {
+    netReadyTime = 0;
+    return;
+  }
+
+  // Ждем 3 секунды после появления Wi-Fi, чтобы успели подняться DNS и маршрутизация
+  if (netReadyTime == 0)
+  {
+    netReadyTime = millis();
+    return;
+  }
+  if (millis() - netReadyTime < 3000)
+  {
+    return;
+  }
+
+  re_restart_debug_t debug = debugGet(true);
   char *debug_heap = statesGetDebugHeap(&debug);
   char *debug_trace = nullptr;
 
+  String devName = jsonReadStr(settingsFlashJson, F("name"));
+  String rstReason = ESP_getResetReason();
+  String cpu0Reason = ESP32GetResetReason(0);
+  String cpu1Reason = ESP32GetResetReason(1);
+
+  char *msg = nullptr;
+
   if (debug_heap)
   {
-    if (isNetworkActive() && postMsg)
+    debug_trace = statesGetDebugTrace(&debug);
+    if (debug_trace)
     {
-      debug_trace = statesGetDebugTrace(&debug);
-      if (debug_trace)
-      {
-        if (tlgrmItem)
-        {
-          char *msg;
-          msg = malloc_stringf(CONFIG_MESSAGE_TG_VERSION_TRACE,
-                               jsonReadStr(settingsFlashJson, F("name")).c_str(), ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str(),
-                               debug_heap, debug_trace);
-          tlgrmItem->sendTelegramMsg(false, String(msg));
-          tlgrmItem->sendTelegramMsg(false, String("Подробности /helpDebug в Telegram_v2"));
-          free(msg);
-        }
-        free(debug_trace);
-      }
-      else
-      {
-        /*
-        Serial.printf(CONFIG_MESSAGE_TG_VERSION_HEAP,
-                      jsonReadStr(settingsFlashJson, F("name")), ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str(),
-                      debug_heap);
-                      */
-        if (tlgrmItem)
-        {
-          char *msg;
-          msg = malloc_stringf(CONFIG_MESSAGE_TG_VERSION_HEAP,
-                               jsonReadStr(settingsFlashJson, F("name")).c_str(), ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str(),
-                               debug_heap);
-          tlgrmItem->sendTelegramMsg(false, String(msg));
-          tlgrmItem->sendTelegramMsg(false, String("Подробности /helpDebug в Telegram_v2"));
-          free(msg);
-        }
-      }
+      msg = malloc_stringf(CONFIG_MESSAGE_TG_VERSION_TRACE,
+                           devName.c_str(), rstReason.c_str(), cpu0Reason.c_str(), cpu1Reason.c_str(),
+                           debug_heap, debug_trace);
+      free(debug_trace);
+    }
+    else
+    {
+      msg = malloc_stringf(CONFIG_MESSAGE_TG_VERSION_HEAP,
+                           devName.c_str(), rstReason.c_str(), cpu0Reason.c_str(), cpu1Reason.c_str(),
+                           debug_heap);
     }
     free(debug_heap);
-  }
-  /*  else
+
+    if (msg)
     {
-      //            Serial.println("DEVICE START");
-      //  Serial.printf(CONFIG_MESSAGE_TG_VERSION_DEF,
-      //               FIRMWARE_VERSION, ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str());
-      if (tlgrmItem && isNetworkActive())
-      {
-        char *msg;
-        msg = malloc_stringf(CONFIG_MESSAGE_TG_VERSION_DEF,
-                              WiFi.localIP().toString(), FIRMWARE_VERSION, ESP_getResetReason().c_str(), ESP32GetResetReason(0).c_str(), ESP32GetResetReason(1).c_str());
-        tlgrmItem->sendTelegramMsg(false, String(msg));
-        free(msg);
-      }
-    };*/
+      Serial.println(F("[DebugTrace] Sending crash trace to Telegram..."));
+      tlgrmItem->sendTelegramMsg(true, String(msg));
+      tlgrmItem->sendTelegramMsg(true, String("Подробности /helpDebug в Telegram_v2"));
+      free(msg);
+      startupMsgSent = true;
+    }
+  }
+  else
+  {
+    msg = malloc_stringf(CONFIG_MESSAGE_TG_VERSION_DEF,
+                         devName.c_str(), rstReason.c_str(), cpu0Reason.c_str(), cpu1Reason.c_str());
+    if (msg)
+    {
+      Serial.println(F("[DebugTrace] Sending startup reason to Telegram..."));
+      tlgrmItem->sendTelegramMsg(true, String(msg));
+      free(msg);
+      startupMsgSent = true;
+    }
+  }
 }
+
+
 #else // RESTART_DEBUG_INFO
+
 void printDebugTrace() {}
 void sendDebugTraceAndFreeMemory(bool) {}
-//void IRAM_ATTR debugUpdate() {}
+
 #if !defined(esp32c6_4mb) && !defined(esp32c6_8mb)
 extern "C" void __wrap_esp_panic_handler(void *info)
 {
-  // Call the original panic handler function to finish processing this error (creating a core dump for example...)
-  __real_esp_panic_handler(info);
+  if (__real_esp_panic_handler)
+  {
+    __real_esp_panic_handler(info);
+  }
 }
-#endif //esp32c6
+#endif
+
 #endif // !RESTART_DEBUG_INFO
 
 #if defined(ESP32)
 
 #include "esp_ota_ops.h"
-
 #include <esp_task_wdt.h>
-// 3 seconds WDT, reset in 1 seconds
+
 #define WDT_TIMEOUT 180
 
 void startWatchDog()
 {
-#if !defined(esp32c6_4mb) && !defined(esp32c6_8mb) //TODO esp32-c6 переписать esp_task_wdt_init
-  esp_task_wdt_init(WDT_TIMEOUT, true); // enable panic so ESP32 restarts
-  esp_task_wdt_add(NULL);               // add current thread to WDT watch
+#if !defined(esp32c6_4mb) && !defined(esp32c6_8mb)
+  esp_task_wdt_init(WDT_TIMEOUT, true);
+  esp_task_wdt_add(NULL);
 #endif
 }
 
@@ -329,23 +365,22 @@ void verifyFirmware()
 
     if (ota_state == ESP_OTA_IMG_PENDING_VERIFY)
     {
-      if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK)
-      {
-        Serial.printf("[SYSTEM] - App is valid, rollback cancelled successfully\n");
-      }
-      else
-      {
-        Serial.printf("[SYSTEM] - Failed to cancel rollback\n");
-      }
-    }
-  }
-  else
-  {
-    Serial.printf("[SYSTEM] - OTA partition has no record in OTA data\n");
-  }
-} 
-#else //ESP32
+if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK)
+{
+Serial.printf("[SYSTEM] - App is valid, rollback cancelled successfully\n");
+}
+else
+{
+Serial.printf("[SYSTEM] - Failed to cancel rollback\n");
+}
+}
+}
+else
+{
+Serial.printf("[SYSTEM] - OTA partition has no record in OTA data\n");
+}
+}
+#else // ESP32
 void startWatchDog() {}
-//extern "C" bool verifyRollbackLater() {}
 void verifyFirmware() {}
 #endif
