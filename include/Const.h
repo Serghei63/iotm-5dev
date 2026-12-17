@@ -57,6 +57,10 @@
 #define FIRMWARE_NAME "esp32s3_16mb"
 #endif
 
+#ifdef esp32s3_n16r8
+#define FIRMWARE_NAME "esp32s3_n16r8"
+#endif
+
 #ifdef bk7231n
 #define FIRMWARE_NAME "bk7231n"
 #endif
