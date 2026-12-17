@@ -4,7 +4,7 @@
     {
       "global": 0,
       "needSave": 0,
-      "name": "Термостат Гистере́зис ",
+      "name": "Термостат с гистерезисом",
       "type": "Writing",
       "subtype": "ThermostatGIST",
       "id": "Thermo",
@@ -62,7 +62,7 @@
     {
       "global": 0,
       "needSave": 0,
-      "name": "Термостат ЭТК2 ",
+      "name": "Термостат ЭТК2",
       "type": "Writing",
       "subtype": "ThermostatETK2",
       "id": "Thermo",

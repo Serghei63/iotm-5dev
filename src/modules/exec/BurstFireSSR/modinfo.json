@@ -3,7 +3,7 @@
     "configItem": [
         {
             "global": 0,
-            "name": "Burst-fire вентилятора",
+            "name": "Вентилятор Burst-fire",
             "type": "Exec",
             "subtype": "BurstFireSSR",
             "id": "BurstSSR",

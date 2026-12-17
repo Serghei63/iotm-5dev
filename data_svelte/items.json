@@ -57,7 +57,7 @@
     },
     {
         "global": 0,
-        "name": "4. Math library",
+        "name": "4. Математика",
         "type": "Reading",
         "subtype": "IoTMath",
         "id": "math",
@@ -137,7 +137,7 @@
     },
     {
         "global": 0,
-        "name": "9. Окно ввода числа (переменная)",
+        "name": "9. Ввод числа",
         "type": "Reading",
         "subtype": "Variable",
         "id": "value",
@@ -156,7 +156,7 @@
     },
     {
         "global": 0,
-        "name": "10. Окно ввода времени",
+        "name": "10. Ввод времени",
         "type": "Reading",
         "subtype": "Variable",
         "id": "time",
@@ -171,7 +171,7 @@
     },
     {
         "global": 0,
-        "name": "11. Окно ввода даты",
+        "name": "11. Ввод даты",
         "type": "Reading",
         "subtype": "Variable",
         "id": "time",
@@ -186,7 +186,7 @@
     },
     {
         "global": 0,
-        "name": "12. Окно ввода текста",
+        "name": "12. Ввод текста",
         "type": "Reading",
         "subtype": "Variable",
         "id": "txt",
@@ -279,7 +279,7 @@
         "pin": 2,
         "index": 0,
         "addr": "",
-        "errVal": "-127",
+        "errVal": "nan",
         "round": 1,
         "num": 17,
         "moduleName": "Ds18b20"
@@ -329,7 +329,7 @@
     },
     {
         "global": 0,
-        "name": "20. Burst-fire вентилятора",
+        "name": "20. Вентилятор Burst-fire",
         "type": "Exec",
         "subtype": "BurstFireSSR",
         "id": "BurstSSR",
@@ -341,12 +341,14 @@
         "needSave": 0,
         "gatePin": 0,
         "zcPin": 0,
+        "inv": 0,
+        "failPwr": 0,
         "num": 20,
         "moduleName": "BurstFireSSR"
     },
     {
         "global": 0,
-        "name": "21. Кнопка подключенная к пину",
+        "name": "21. Кнопка на пине",
         "type": "Writing",
         "subtype": "ButtonIn",
         "id": "btn",
@@ -398,6 +400,9 @@
         "shift": 500,
         "pulse": 200,
         "mains": 50,
+        "inv": 0,
+        "failPwr": 100,
+        "zcHold": 0,
         "min": 0,
         "max": 100,
         "step": 1,
@@ -423,7 +428,7 @@
     {
         "global": 0,
         "needSave": 0,
-        "name": "25. Термостат Гистере́зис ",
+        "name": "25. Термостат с гистерезисом",
         "type": "Writing",
         "subtype": "ThermostatGIST",
         "id": "Thermo",
@@ -438,6 +443,7 @@
         "gist": 0.1,
         "rele": "",
         "direction": 0,
+        "fail": 0,
         "num": 25,
         "moduleName": "Thermostat"
     },
@@ -486,7 +492,7 @@
     {
         "global": 0,
         "needSave": 0,
-        "name": "28. Термостат ЭТК2 ",
+        "name": "28. Термостат ЭТК2",
         "type": "Writing",
         "subtype": "ThermostatETK2",
         "id": "Thermo",

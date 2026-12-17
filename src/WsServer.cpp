@@ -5,6 +5,8 @@ extern IoTScenario iotScen;
 // авторизация веб-интерфейса, см. StandWebServer.cpp
 extern String settingsFlashJson;
 extern bool wsClientAuthenticated[WEBSOCKETS_CLIENT_MAX];
+// Место занято страницей интерфейса (прислала /page|). Страница у платы одна: новая отключает прежнюю
+static bool wsIsPage[WEBSOCKETS_CLIENT_MAX] = {false};
 extern bool webAuthEnabled();
 extern bool webCredsMatch(const String& user, const String& pass);
 extern bool authTokenValid(const String& token);
@@ -109,6 +111,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
         case WStype_DISCONNECTED: {
             if (num < WEBSOCKETS_CLIENT_MAX) {
                 wsClientAuthenticated[num] = false;
+                wsIsPage[num] = false;
                 ws_clients[num] = -1;
                 wsSenderReset(num);
             }
@@ -117,7 +120,10 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
         } break;
 
         case WStype_CONNECTED: {
-            if (num < WEBSOCKETS_CLIENT_MAX) wsClientAuthenticated[num] = false;
+            if (num < WEBSOCKETS_CLIENT_MAX) {
+                wsClientAuthenticated[num] = false;
+                wsIsPage[num] = false;
+            }
             wsSenderReset(num);
             wsClientAlive(num);  // иначе новому клиенту достанется счётчик прежнего и его сразу отключит
             // IPAddress ip = standWebSocket.remoteIP(num);
@@ -166,7 +172,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             // Команды раздела "Управление" доступны без пароля, все остальные - только после входа
             bool openCmd = headerStr == "/pi|" || headerStr == "/tst|" || headerStr == "/|" ||
                            headerStr == "/params|" || headerStr == "/charts|" || headerStr == "/control|" ||
-                           headerStr == "/devlist|" || headerStr == "/auth|";
+                           headerStr == "/devlist|" || headerStr == "/auth|" || headerStr == "/page|";
             if (!openCmd && !wsClientAllowed(num)) {
                 sendTextToWs(num, F("/authreq|"));
                 SerialPrint("E", "WS " + String(num), String(F("Access denied: ")) + headerStr);
@@ -194,6 +200,20 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 }
             }
 
+            // Страница интерфейса. Открыта может быть только одна: прежней сообщаем /away| и отключаем её,
+            // чтобы две вкладки не делили память платы. Прежняя сама не переподключается, иначе вкладки выбивали бы
+            // друг друга по кругу. UpdateDevices и другие платы /page| не шлют и страницу не трогают
+            if (headerStr == "/page|" && num < WEBSOCKETS_CLIENT_MAX) {
+                for (uint8_t i = 0; i < WEBSOCKETS_CLIENT_MAX; i++) {
+                    if (i == num || !wsIsPage[i]) continue;
+                    wsIsPage[i] = false;
+                    if (standWebSocket.clientIsReady(i)) standWebSocket.sendTXT(i, "/away|");
+                    SerialPrint("i", "WS " + String(i), F("page closed: opened in another window"));
+                    disconnectWSClient(i);
+                }
+                wsIsPage[num] = true;
+                sendTextToWs(num, F("/pageok|"));
+            }
             if (headerStr == "/pi|") {
                 sendTextToWs(num, F("/po|"));
                 Serial.printf_P(PSTR("Ping client: %u\n"), num);
