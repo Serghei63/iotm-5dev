@@ -1,7 +1,7 @@
 {
     "projectProp": {
         "platformio": {
-            "default_envs": "esp8266_16mb"
+            "default_envs": "esp32s3_n16r8"
         }
     },
     "modules": {
@@ -27,6 +27,10 @@
                 "active": false
             },
             {
+                "path": "src/modules/virtual/Loging",
+                "active": true
+            },
+            {
                 "path": "src/modules/virtual/Loging2",
                 "active": false
             },
@@ -35,16 +39,12 @@
                 "active": false
             },
             {
-                "path": "src/modules/virtual/Loging",
+                "path": "src/modules/virtual/LogingDaily",
                 "active": true
             },
             {
-                "path": "src/modules/virtual/LogingDaily",
-                "active": false
-            },
-            {
                 "path": "src/modules/virtual/LogingHourly",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/virtual/Math",
@@ -59,12 +59,12 @@
                 "active": false
             },
             {
-                "path": "src/modules/virtual/SolarCalc",
-                "active": false
-            },
-            {
                 "path": "src/modules/virtual/Runtime",
                 "active": true
+            },
+            {
+                "path": "src/modules/virtual/SolarCalc",
+                "active": false
             },
             {
                 "path": "src/modules/virtual/Timer",
@@ -142,11 +142,11 @@
             },
             {
                 "path": "src/modules/sensors/Dht1122",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/sensors/Ds18b20",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/sensors/DS2401",
@@ -246,7 +246,7 @@
             },
             {
                 "path": "src/modules/sensors/Pressure",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/sensors/Pzem004t",
@@ -312,7 +312,7 @@
             },
             {
                 "path": "src/modules/exec/BurstFireSSR",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/ButtonIn",
@@ -328,7 +328,7 @@
             },
             {
                 "path": "src/modules/exec/Dimmer8266",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/EctoControlAdapter",
@@ -364,7 +364,7 @@
             },
             {
                 "path": "src/modules/exec/Mcp23017",
-                "active": false
+                "active": true
             },
             {
                 "path": "src/modules/exec/Mp3",
@@ -415,16 +415,16 @@
                 "active": false
             },
             {
-                "path": "src/modules/exec/Telegram_v2",
+                "path": "src/modules/exec/TelegramLT",
                 "active": false
             },
             {
-                "path": "src/modules/exec/TelegramLT",
+                "path": "src/modules/exec/Telegram_v2",
                 "active": true
             },
             {
                 "path": "src/modules/exec/Thermostat",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/WakeOnLanModule",
