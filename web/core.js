@@ -192,7 +192,14 @@ function finish(r) {
   if (r.dead) { B.cur = null; pump(); return; }
   if (r.needAuth) {  // команда требует входа: спросить пароль и повторить
     login().then(() => { if (B.cur === r && isOpen()) send(r); },
-      e => { if (B.cur === r) { B.cur = null; r.rej(e); pump(); } });
+      e => {
+        if (B.cur !== r) return;
+        B.cur = null;
+        r.rej(e);
+        /* Вход отменён: остальные команды, которым нужен пароль, не спрашивают его снова по одной */
+        B.q = B.q.filter(x => OPEN.includes(x.cmd.slice(0, x.cmd.indexOf("|") + 1)) || (x.rej(e), false));
+        pump();
+      });
     return;
   }
   if (!OPEN.includes(r.cmd.slice(0, r.cmd.indexOf("|") + 1))) B.allowed = true;
@@ -265,12 +272,18 @@ function login() {
       try { (keep.checked ? localStorage : sessionStorage).setItem("iotm_cred", JSON.stringify(B.cred)); } catch (x) {}
       done = true; d.close(); whoUpd(); res(); emit("login");
     };
-    d.onclose = () => { d.remove(); if (!done) rej(new Error("Вход отменён")); };
+    d.onclose = () => { d.remove(); if (!done) { rej(new Error("Вход отменён")); locked(); } };
     document.body.append(d);
     d.showModal();
     (u.value ? p : u).focus();
   }).finally(() => { loginP = null; });
   return loginP;
+}
+/* Вход отменён на странице, которую без пароля плата не отдаёт: вернуться на «Управление» */
+function locked() {
+  if (B.allowed || !cur || cur.group == GROUPS[0] || (cur.dirty && cur.dirty())) return;
+  const p = pages.find(x => x.id == "control") || pages.find(x => x.group == GROUPS[0] && !x.href);
+  if (p) setTimeout(() => location.replace("#" + p.id), 0);
 }
 /* Новый логин и пароль после их смены на плате: в том же хранилище, где лежали прежние */
 function setCred(u, p) {

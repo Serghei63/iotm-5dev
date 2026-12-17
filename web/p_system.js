@@ -321,8 +321,11 @@ function drawLog(all) {
   if (stick) g.scrollTop = g.scrollHeight;
   logPill();
 }
+/* Настройки ещё не получены (например, вход не выполнен): включён ли журнал, неизвестно */
+const logKnown = s => !!s && "log" in s;
 function logHint() {
   const s = base || S.set;
+  if (!logKnown(s)) return IOT.isOpen() ? "Жду строки журнала. Чтобы увидеть настройки журнала, войдите" : "Нет связи с платой";
   if (!on(s.log)) return "Плата не присылает журнал. Отметьте «Присылать журнал на страницу» и сохраните.";
   return IOT.isOpen() ? "Жду новые строки журнала…" : "Нет связи с платой";
 }
@@ -330,8 +333,9 @@ function logPill() {
   if (!$("#gst")) return;
   const s = base || S.set, n = S.log.length;
   if (paused) pill("gst", "wa", "пауза" + (n - shown > 0 ? ", новых " + (n - shown) : ""));
-  else if (!on(s.log)) pill("gst", "mu", "выключен");
-  else pill("gst", "ok", n + " " + word(n, "строка", "строки", "строк"));
+  else if (logKnown(s) && !on(s.log) && !n) pill("gst", "mu", "выключен");
+  else if (n) pill("gst", "ok", n + " " + word(n, "строка", "строки", "строк"));
+  else pill("gst", "mu", "");
 }
 function pause() {
   paused = !paused;
