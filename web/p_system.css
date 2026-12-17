@@ -21,5 +21,9 @@
 .logbox{height:300px;overflow:auto;padding:6px 8px;border:1px solid var(--ln);border-radius:6px;background:var(--in);font:12px/1.45 ui-monospace,Consolas,"Courier New",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .logbox .e{color:var(--er)}
 .logbox .i{font-weight:700}
+.logbox .w{color:var(--wa)}
+.logbox .m{color:var(--mu)}
+.logbox.sysl{height:200px}
+.logbox.sysl small{color:var(--mu);font-size:inherit}
 .logbox p{color:var(--mu);font:13px/1.4 system-ui,sans-serif;padding:8px 2px}
 @media (max-width:640px){.logc>header .ib span{display:none}.logbox{height:240px}.hint.sub{margin-left:0}}

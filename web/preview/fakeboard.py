@@ -1537,7 +1537,7 @@ class Board:
 
     def add_this_device(self):
         if to_int(self.settings().get("udps", 0)) != 0:
-            neighbor = {"wg": scalar_str(self.settings().get("wg", "")), "ip": "192.168.1.51",
+            neighbor = {"wg": scalar_str(self.settings().get("wg", "")), "ip": "127.0.0.2",
                         "id": "7654321-1234567", "name": "Гараж", "status": False, "fv": FW_VERSION}
             self.devlist_ram = jdump([self.this_device(), neighbor])
         elif not self.fs.exists("/devlist.json"):
@@ -2574,6 +2574,7 @@ def parse_args(argv=None):
     ap.add_argument("--fast", action="store_true", help="errors каждые 5 с, точки графика чаще")
     ap.add_argument("--nosync", action="store_true", help="время не синхронизировано, пока не придёт /localt|")
     ap.add_argument("--ip", default="127.0.0.1", help="адрес платы в settings.ip и списке устройств")
+    ap.add_argument("--chip", default=None, help="chipId платы (для нескольких фальшивых плат сразу)")
     ap.add_argument("--bind", default="127.0.0.1", help="на каком адресе слушать (0.0.0.0 - для телефона в сети)")
     ap.add_argument("--templates", default=DEFAULT_TEMPLATES, help="папка с items.json/widgets.json")
     ap.add_argument("--verbose", action="store_true", help="печатать журнал платы в консоль")
@@ -2581,6 +2582,9 @@ def parse_args(argv=None):
 
 
 async def amain(args):
+    global CHIP_ID
+    if args.chip:
+        CHIP_ID = args.chip
     auth = ("admin", "admin")
     if args.auth:
         u, _, p = args.auth.partition(":")

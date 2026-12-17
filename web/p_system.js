@@ -68,7 +68,7 @@ function problems(f) {
   return r;
 }
 
-let el, base = null, busy = false, paused = false, shown = 0, fw = null, logOnly = false;
+let el, base = null, busy = false, paused = false, shown = 0, fw = null, logOnly = false, sysText = null;
 
 /* ---------- разметка ---------- */
 function inp(id, o) { return h("input.in", Object.assign({ id, type: "text", autocomplete: "off", spellcheck: "false" }, o || {})); }
@@ -164,7 +164,16 @@ function build() {
           sel("serlog", [[0, "всё"], [1, "только ошибки"], [2, "ничего"]], { style: "width:auto" }))),
       h("div.logbox#lg", { role: "log", tabindex: "0" })));
 
-  el.append(h("div.sys", null, h("div.stk", null, board, rare), h("div.stk", null, time, login), h("div.stk.c", null, upd, net)), log,
+  const sysl = h("section.card.logc", null,
+    h("header", null, ico("shield"), h("h2", { text: "Перезагрузки и сбои" }), h("span.pill.mu#yst"), h("span.sp"),
+      h("button.ib", { type: "button", onclick: () => sysLoad(true), title: "Прочитать журнал с платы заново" }, ico("rbt"), h("span", { text: "Обновить" })),
+      h("button.ib", { type: "button", onclick: sysSave, title: "Скачать журнал файлом" }, ico("dl"), h("span", { text: "Скачать" })),
+      h("button.ib", { type: "button", onclick: sysClear, title: "Стереть журнал на плате" }, ico("x"), h("span", { text: "Стереть" }))),
+    h("div.bd", null,
+      h("p.hint", { text: "Плата пишет сюда всегда, без настройки: почему она запустилась, сколько проработала до этого и чем была занята при сбое. Раз в 30 минут плата отмечает, что работает, и при следующем запуске последняя отметка попадает в строку о запуске: после зависания видно, когда плата остановилась. Новые строки сверху." }),
+      h("div.logbox.sysl#yl", { role: "log", tabindex: "0" })));
+
+  el.append(h("div.sys", null, h("div.stk", null, board, rare), h("div.stk", null, time, login), h("div.stk.c", null, upd, net)), sysl, log,
     h("div.bar#bar", null, h("span.st#st", { text: "Загрузка…" }), h("button.btn.lnk.bad-n#prob", { type: "button", hidden: true, onclick: toBad }),
       h("span.sp"), h("button.btn.lnk#undo", { type: "button", hidden: true, onclick: () => fill(base) }, ico("x"), h("span", { text: "Отменить" })),
       h("button.btn.pri#save", { type: "button", disabled: true, onclick: save, text: "Сохранить" })));
@@ -364,6 +373,56 @@ function oldCopy(t, done) {  // страница платы открыта по 
   ok ? done() : note("Браузер не дал скопировать. Выделите строки мышью", "er", 5000);
 }
 
+/* ---------- системный журнал /syslog.txt: строки "дата | время работы | текст" ---------- */
+const SYSBAD = /сбой|сторож|БЕЗОПАСНЫЙ|Мало памяти/, SYSWARN = /включение питания|кнопка Reset|сведений нет/;
+async function sysLoad(say) {
+  try {
+    const r = await http("/syslog.txt");
+    if (r.status == 404) sysText = "";
+    else if (!r.ok) throw new Error("ответ " + r.status);
+    else sysText = await r.text();
+    sysDraw();
+    if (say) note("Журнал прочитан", "ok", 2500);
+  } catch (e) {
+    if (say || sysText == null) note("Журнал сбоев не прочитан: " + e.message, "er", 5000);
+  }
+}
+function sysDraw() {
+  const g = $("#yl");
+  if (!g) return;
+  g.textContent = "";
+  const L = (sysText || "").split(/\r?\n/).filter(x => x.trim()).reverse();
+  const boots = L.filter(x => /\| Запуск/.test(x)).length;
+  pill("yst", boots ? "ok" : "mu", sysText == null ? "" : L.length ? boots + " " + word(boots, "запуск", "запуска", "запусков") : "пусто");
+  if (!L.length) {
+    g.append(h("p", { text: sysText == null ? "Загрузка…" : "Записей пока нет. Первая строка появится при следующем запуске платы с прошивкой, где есть этот журнал." }));
+    return;
+  }
+  L.forEach(t => {
+    const m = /^(.*?) \| (.*?) \| (.*)$/.exec(t);
+    const c = SYSBAD.test(t) ? "e" : SYSWARN.test(t) ? "w" : /\| Работает\./.test(t) ? "m" : /\| Запуск/.test(t) ? "i" : null;
+    g.append(m ? h("div", { class: c }, h("b", { text: m[1] }), " ", h("small", { text: m[2], title: "Сколько плата работала к этой записи" }), " " + m[3]) : h("div", { class: c, text: t }));
+  });
+}
+function sysSave() {
+  if (!sysText) return note("Журнал пуст", "", 3000);
+  const a = h("a", { download: "syslog_" + (S.set.name || IOT.host).replace(/[^\w.-]+/g, "_") + ".txt", href: URL.createObjectURL(new Blob([sysText], { type: "text/plain" })) });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+async function sysClear() {
+  if (!(await ask(["Стереть журнал перезагрузок и сбоев на плате?", "Вернуть стёртое нельзя. Новые записи начнутся со следующего запуска."], { title: "Стереть журнал", ok: "Стереть", danger: true }))) return;
+  try {
+    await allowed();
+    const r = await http("/edit?path=" + encodeURIComponent("/syslog.txt"), { method: "DELETE" });
+    if (!r.ok && r.status != 404) throw new Error((await r.text()).trim() || "ответ " + r.status);
+    sysText = "";
+    sysDraw();
+    note("Журнал стёрт", "ok", 3000);
+  } catch (e) { note("Не стёрто: " + e.message, "er"); }
+}
+
 /* ---------- загрузка и сохранение ---------- */
 async function load() {
   if (busy) return;
@@ -374,6 +433,7 @@ async function load() {
     base = JSON.parse(JSON.stringify(S.set));
     fill(base);
     info(); drawLog(true);
+    sysLoad(false);
   } catch (e) {
     if ($("#st")) $("#st").textContent = e.message;
   }
@@ -546,7 +606,7 @@ IOT.page({
   n: 22, id: "system", title: "Системные", icon: "gear", group: "Настройка",
   show(m, ctx) {
     icons();
-    el = m; base = null; busy = false; paused = false; shown = 0; logOnly = false;
+    el = m; base = null; busy = false; paused = false; shown = 0; logOnly = false; sysText = null;
     if (fw && !fw.x && !fw.wait) fw = null;
     build();
     ctx.on("err", info);

@@ -24,7 +24,7 @@ Firmware version 500 (`include/Const.h:6`). ESP8266 core 3.0.2 (`platformio.ini:
 | URL | `ws://<ip>:81/` any path accepted (only non-empty URL, key, version 13 checked). No Origin check, no subprotocol, no handshake auth | `src/Global.cpp:30`; `lib/WebSockets/src/WebSocketsServer.cpp:846-866` |
 | Library slots | 5 TCP clients (`WEBSOCKETS_SERVER_CLIENT_MAX`). 6th TCP connection is dropped before handshake | `lib/WebSockets/src/WebSocketsServer.h:30-31`; `WebSocketsServer.cpp:667-687` |
 | One page rule (2026-12-16) | open command `/page|`: every other client that sent `/page|` gets TEXT `/away|` and is dropped; requester gets TEXT `/pageok|`. Clients without `/page|` (UpdateDevices, other boards) are not affected | `src/WsServer.cpp` (`wsIsPage`) |
-| Page limit | 3 handshaken pages (`WS_PAGES_MAX`). On the 4th: firmware sends TEXT `/full|`, sets `errors.wse1=1`, drops the connection. Counts *ready* clients other than itself | `include/Const.h:108`; `src/WsServer.cpp:125-137` |
+| Page limit | 3 handshaken pages (`WS_PAGES_MAX`). On the 4th: firmware sends TEXT `/full|`, sets `errors.wse1=1`, drops the connection. Counts *ready* clients other than itself, so also UpdateDevices and the extra sockets that the new UI's «Управление» page on another board opens (one per page, open commands only, no `/page|`) | `include/Const.h:108`; `src/WsServer.cpp:125-137` |
 | First message | Firmware sends nothing on connect (except `/full|`). Client must ask | `src/WsServer.cpp:119-141` |
 | Keepalive | Every 3 s (`ts PiWS`) per client: counter (start 3) decremented and a WS **ping** sent; at 0 the client is dropped. Reset to 3 by: any TEXT message, WS pong, or the TX buffer fully acked after sending. Browser auto-answers ping, so a silent but alive tab survives. Dead client dropped after ~9-12 s | `src/Main.cpp:264-267`; `src/WsServer.cpp:14-38,144,539-541`; `src/WsSender.cpp:84-86,111-115` |
 | App ping | TEXT `/pi|` -> TEXT `/po|`; TEXT `/tst|` -> TEXT `/tstr|` (both open, no auth) | `src/WsServer.cpp:197-200,487-489` |
@@ -277,6 +277,8 @@ Example: `[{"name":"toggle","label":"Switch","widget":"toggle","page":"P1","desc
 | dash*.json, dash.html(.gz) | UI-only (custom dashboard), e.g. `{"v":2,"cols":24,"pages":[{"id":"1","items":[...]}]}` | open GET, precious; only `dash.json` survives FS OTA (`UpgradeFirm.cpp:571-592`) |
 | wifi_last.json | `{"ssid":"..","pass":".."}` last working network (firmware-only) | `WiFiBackground.cpp:33,95-108` |
 | /lg/, /db/ | charts (5) | |
+| syslog.txt | text lines `dd.mm.yy hh:mm:ss \| uptime \| message` (`--.--.-- --:--:--` when time is unknown), max 4096 bytes, trimmed to the last 2048 | always written by the firmware: one line per boot (reset reason, exception address, previous uptime and lowest heap, loop stage at crash or loop-watch restart, last alive mark), "Время получено", low memory once per boot (`utils/SysLog.cpp`). Read with GET (login), cleared with DELETE `/edit?path=/syslog.txt`; erased by FS OTA |
+| alive.txt | one line: time, uptime, free and lowest heap | rewritten 5 min after boot, then every 30 min; read into the next boot line and removed (`utils/SysLog.cpp`) |
 | `~tmp` | temp file per folder during writes | `FileUtils.cpp:7` |
 
 Survive FS OTA (kept in RAM and rewritten): config.json, settings.json, layout.json, scenario.txt, values.json, dash.json (`UpgradeFirm.cpp:571-592`). Everything else (widgets/items/index/build, charts) is replaced/erased.

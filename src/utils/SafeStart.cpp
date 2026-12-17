@@ -2,6 +2,7 @@
 #include "Global.h"
 #include "NTP.h"
 #include "WsServer.h"
+#include "utils/LoopStat.h"
 
 #if defined(ESP8266) || defined(ESP32)
 #define HAS_RTC_MEMORY
@@ -15,7 +16,7 @@
 #include <esp_task_wdt.h>
 #endif
 
-#define RTC_MAGIC 0x496F5402UL
+#define RTC_MAGIC 0x496F5403UL
 #define RTC_OFFSET 64  // в словах по 4 байта. Первые 32 слова занимает загрузчик при обновлении прошивки
 
 enum RtcFlag : uint32_t {
@@ -29,6 +30,9 @@ struct RtcRecord {
     uint32_t failures;  // сколько запусков подряд закончились сбоем
     uint32_t flags;
     uint32_t time;  // время, 0 - неизвестно
+    uint32_t uptime;   // сколько секунд плата работает, обновляется раз в секунду
+    uint32_t heapMin;  // наименьший остаток памяти за это время
+    char stage[32];    // чем был занят цикл, когда сработал сторож или случился сбой. "#id" - элемент
     uint32_t check;
 };
 
@@ -42,6 +46,28 @@ static bool startedWell = false;
 static unsigned long workingSince = 0;
 static bool clockRestored = false;
 static bool restartedByWatch = false;
+static SafePrev prev;
+
+// Чем сейчас занят основной цикл: только указатели, чтобы не тратить время. Текст копируется при сбое
+static const __FlashStringHelper* stageName = nullptr;
+static const char* stageItem = nullptr;
+void loopStage(const __FlashStringHelper* name) {
+    stageName = name;
+    stageItem = nullptr;
+}
+void loopStageItem(const char* id) { stageItem = id; }
+static void stageSave() {
+    char* d = record.stage;
+    const size_t n = sizeof(record.stage);
+    memset(d, 0, n);
+    if (stageItem) {
+        d[0] = '#';
+        strncpy(d + 1, stageItem, n - 2);
+    } else if (stageName) {
+        strncpy_P(d, (PGM_P)stageName, n - 1);
+    }
+    d[n - 1] = 0;
+}
 
 static uint32_t recordCheck(const RtcRecord& r) {
     return hashFNV1a((const char*)&r, sizeof(r) - sizeof(r.check));
@@ -86,15 +112,34 @@ static volatile uint8_t loopSilent = 0;
 
 static void onLoopWatch() {
     if (++loopSilent < LOOP_WATCH_S / LOOP_WATCH_STEP_S) return;
+    stageSave();
     record.flags = RTC_WATCH;
     saveRecord();
     ESP.restart();
 }
+// Ядро вызывает это при исключении и срабатывании программного сторожа, перед перезагрузкой.
+// Память RTC переживёт перезагрузку: при следующем запуске системный журнал напишет, чем плата была занята
+extern "C" void custom_crash_callback(struct rst_info*, uint32_t, uint32_t) {
+    stageSave();
+    record.uptime = millis() / 1000;
+    saveRecord();
+}
 #endif
 
 void safeStartInit() {
-    if (!loadRecord()) memset(&record, 0, sizeof(record));
+    prev.known = loadRecord();
+    if (!prev.known) memset(&record, 0, sizeof(record));
     uint32_t flags = record.flags;
+    prev.planned = flags & RTC_PLANNED;
+    prev.watch = flags & RTC_WATCH;
+    prev.retry = flags & RTC_RETRY;
+    prev.uptime = record.uptime;
+    prev.heapMin = record.heapMin;
+    memcpy(prev.stage, record.stage, sizeof(prev.stage));
+    prev.stage[sizeof(prev.stage) - 1] = 0;
+    record.uptime = 0;
+    record.heapMin = 0;
+    memset(record.stage, 0, sizeof(record.stage));
     restartedByWatch = flags & RTC_WATCH;
     if (flags & RTC_RETRY) {
         record.failures = SAFE_START_FAILURES - 1;
@@ -104,6 +149,7 @@ void safeStartInit() {
         record.failures++;
     }
     record.flags = 0;
+    prev.failures = record.failures;
     safeMode = record.failures >= SAFE_START_FAILURES;
     if (record.time > MIN_DATETIME) {
         timeval tv{(time_t)record.time + 1, 0};
@@ -148,6 +194,8 @@ void safeStartLoop() {
     last = now;
 
     record.time = isTimeSynch ? getSystemTime() : 0;
+    record.uptime = now / 1000;
+    record.heapMin = heapStatMinValue();
     if (!safeMode && !startedWell && now - workingSince >= SAFE_START_OK_MS) {
         startedWell = true;
         record.failures = 0;
@@ -175,6 +223,7 @@ void plannedRestart() {
 }
 
 bool timeRestored() { return clockRestored; }
+const SafePrev& safeStartPrev() { return prev; }
 
 // В безопасном режиме конфигурация не загружается, и выходами никто не управляет: вентилятор конденсатора стоял бы.
 // Настройка safePins вида "12=1, 13=0" задаёт уровни выводов на это время. Например, 12=1 держит открытым
@@ -226,4 +275,10 @@ void plannedRestart() { ESP.restart(); }
 bool timeRestored() { return false; }
 String restartReason() { return ESP_getResetReason(); }
 void safeStartOutputs() {}
+void loopStage(const __FlashStringHelper* name) {}
+void loopStageItem(const char* id) {}
+const SafePrev& safeStartPrev() {
+    static SafePrev none;
+    return none;
+}
 #endif

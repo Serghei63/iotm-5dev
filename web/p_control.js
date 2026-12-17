@@ -1,5 +1,6 @@
 /* Страница «Управление»: элементы из layout.json по вкладкам, значения, команды, графики.
-   Только открытые команды платы (/|, /params|, /charts|, /control|): вход не нужен */
+   Только открытые команды платы (/|, /params|, /charts|, /control|): вход не нужен.
+   Элементы других плат из списка устройств - в тех же карточках по имени вкладки, через свою связь с каждой */
 "use strict";
 (function () {
 const { $, h, ico, note, req, pj, S } = IOT;
@@ -13,30 +14,160 @@ const none = v => v == null || String(v).trim() === "";
 const two = n => (n < 10 ? "0" : "") + n;
 const DAYHINT = "День меняется на самой плате: этот график покажет выбранный день везде, где он открыт (и на «Панели»)";
 
-let el, lay = null, layRaw = "", tiles = [], byId = {}, loading = 0, ro = null, chLoad = false, chT = 0, err = "";
-const CH = {};  // данные графиков: id -> {m: Map(x -> [y1, y2, y3]), date, want}
+let el, tiles = [], byId = {}, ro = null, live = 0, tick = 0, sig = "";
+
+/* Платы. Всё, что зависит от платы, хранится в её объекте и ищется по плате + id: id на разных платах повторяются.
+   lay - layout, val - значения, err - errors (для даты графиков), ch - графики: id -> {m: Map(x -> [y1, y2, y3]), date, want} */
+const OWN = { k: "", own: true, name: "", lay: null, layRaw: "", loading: 0, chLoad: false, chT: 0, msg: "", ch: {},
+  get val() { return S.val; }, get err() { return S.err; }, on: () => IOT.isOpen(), req: (c, o) => req(c, o) };
+const ALL = {};  // другие платы по адресу: их layout и значения остаются, пока открыт интерфейс
+let RB = [];     // другие платы из списка устройств, по порядку списка
+const key = (b, id) => b.k + "|" + id;
+
+/* ---------- связь с другими платами: свой сокет на каждую, только открытые команды.
+   /page| и /auth| им не шлём: /page| отключил бы открытую на той плате вкладку ---------- */
+const WSP = new URLSearchParams(location.search).get("ws") || 81, dec = new TextDecoder();
+function remote(ip) {
+  const b = { k: ip, ip, name: ip, lay: null, layRaw: "", loading: 0, chLoad: false, chT: 0, msg: "", ch: {}, val: {}, err: {},
+    st: "con", ws: null, q: [], cur: null, retry: 0, rt: 0, seen: 0, run: false, full: false };
+  b.on = () => !!b.ws && b.ws.readyState == 1;
+  b.req = (cmd, o) => new Promise((res, rej) => { b.q.push({ cmd, o: o || {}, res, rej }); pump(b); });
+  return b;
+}
+function rOpen(b) {
+  clearTimeout(b.rt);
+  if (b.ws || !b.run) return;
+  let ws;
+  try { ws = new WebSocket("ws://" + b.ip + ":" + WSP + "/"); } catch (e) { b.st = "off"; online(); return rLater(b); }
+  b.ws = ws;
+  ws.binaryType = "arraybuffer";
+  const ot = setTimeout(() => rKill(b, ws), 8000);
+  ws.onopen = () => { clearTimeout(ot); b.retry = 0; b.seen = Date.now(); b.st = "on"; b.full = false; b.msg = ""; online(); load(b); };
+  ws.onmessage = e => { b.seen = Date.now(); typeof e.data == "string" ? rText(b, e.data) : rBin(b, e.data); };
+  ws.onclose = () => {
+    clearTimeout(ot);
+    if (b.ws !== ws) return;
+    rDrop(b, "Нет связи с платой");
+    b.st = b.full ? "full" : "off";
+    online();
+    rLater(b);
+  };
+}
+/* Закрыть сразу, не дожидаясь браузера: у пропавшей платы закрытие тянется долго */
+function rKill(b, ws) {
+  if (!ws || b.ws !== ws) return;
+  try { ws.close(); } catch (e) {}
+  ws.onclose();
+}
+function rDrop(b, why) {
+  b.ws = null;
+  const c = b.cur;
+  b.cur = null;
+  if (c) { clearTimeout(c.t); if (!c.dead) c.rej(new Error(why)); }
+  b.q.splice(0).forEach(r => r.rej(new Error(why)));
+}
+function rLater(b) { if (b.run) b.rt = setTimeout(() => rOpen(b), Math.min(30000, 3000 * 2 ** b.retry++)); }  // 3, 6, 12, 24, 30 с
+function rStart(b) { if (b.run) return; b.run = true; b.retry = 0; if (!b.ws) b.st = "con"; rOpen(b); }
+function rStop(b) {
+  b.run = false; b.loading++; b.st = "off";
+  clearTimeout(b.rt); clearTimeout(b.chT);
+  const ws = b.ws;
+  rDrop(b, "Страница закрыта");
+  if (ws) try { ws.close(); } catch (e) {}
+}
+/* Живость, как у своей платы: молчит 6 с - /pi|, 16 с - связь переоткрывается */
+function rTick() {
+  const now = Date.now(), gap = now - tick;
+  tick = now;
+  RB.forEach(b => {
+    if (!b.on()) return;
+    if (gap > 12000) { b.seen = Math.max(b.seen, now - 5000); b.ws.send("/pi|"); }
+    else if (now - b.seen > 16000) rKill(b, b.ws);
+    else if (now - b.seen > 6000) b.ws.send("/pi|");
+  });
+}
+/* Запросы по одному: команда, затем /tst|; /tstr| значит "всё по команде пришло" (как IOT.req) */
+function pump(b) {
+  if (b.cur || !b.q.length || !b.on()) return;
+  const r = b.cur = b.q.shift();
+  r.got = [];
+  b.ws.send(r.cmd);
+  b.ws.send("/tst|");
+  r.t = setTimeout(() => {
+    if (b.cur !== r) return;
+    r.dead = true;  // место занято до запоздалого /tstr|, без него через 10 с связь переоткрывается
+    r.rej(new Error("Плата не ответила"));
+    r.t = setTimeout(() => { if (b.cur === r) rKill(b, b.ws); }, 10000);
+  }, r.o.t || 20000);
+}
+function rText(b, t) {
+  if (t == "/full|") { b.full = true; return; }
+  const r = b.cur;
+  if (t != "/tstr|" || !r) return;
+  clearTimeout(r.t);
+  b.cur = null;
+  if (!r.dead) r.res({ get: hd => { const m = r.got.filter(x => x.h == hd).pop(); return m && m.body; } });
+  pump(b);
+}
+function rBin(b, buf) {  // двоичное сообщение: header|NNNN|meta+тело, как в ядре
+  const u = new Uint8Array(buf);
+  if (u.length < 12) return;
+  const a = (x, y) => String.fromCharCode.apply(null, u.subarray(x, y)), n = +a(7, 11) || 12;
+  const m = { h: a(0, 6), meta: n > 12 ? dec.decode(u.subarray(12, n)) : "", body: dec.decode(u.subarray(n)) };
+  if (b.cur && m.h == "layout") b.cur.got.push(m);
+  const j = /^(status|params|errors)$/.test(m.h) ? pj(m.body) : null;
+  if (m.h == "status" && j && j.topic) { const id = last(j.topic); b.val[id] = j.status; onVal(b, id, j.status); }
+  else if (m.h == "params" && j) { Object.assign(b.val, j); updAll(b); }
+  else if (m.h == "errors" && j) { b.err = j; days(b); }
+  else if (m.h == "charta") onCharta(b, m);
+  else if (m.h == "chartb") onChartb(b, m);
+}
+
+/* Список других плат: из списка устройств своей платы, без неё самой (тот же адрес или тот же chipId в layout) */
+function ownChip() {
+  const t = OWN.lay && OWN.lay.length ? String(OWN.lay[0].topic).split("/") : [];
+  return t.length > 2 ? t[t.length - 2] : "";
+}
+function sync() {
+  if (!el) return false;
+  const me = ownChip(), seen = new Set(), old = RB;
+  RB = [];
+  (Array.isArray(S.dev) ? S.dev : []).forEach(d => {
+    if (!d || !d.ip || d.ip == IOT.host || seen.has(d.ip) || (me && d.id == me)) return;
+    seen.add(d.ip);
+    const b = ALL[d.ip] || (ALL[d.ip] = remote(d.ip));
+    b.name = String(d.name || d.id || d.ip);
+    RB.push(b);
+  });
+  old.forEach(b => { if (!RB.includes(b)) rStop(b); });
+  if (IOT.B.st != "away") RB.forEach(rStart);
+  const s = RB.map(b => b.ip + " " + b.name).join("\n"), ch = s !== sig;
+  sig = s;
+  return ch;
+}
 
 /* ---------- отправка команд: по одной на элемент, последнее значение не теряется ---------- */
 const busy = {}, next = {};
-function queue(id, v) {
-  if (busy[id]) {
-    if (next[id]) { next[id].v = v; return next[id].p; }
-    const n = next[id] = { v };
-    n.p = new Promise((a, b) => { n.a = a; n.b = b; });
+function queue(b, id, v) {
+  const k = key(b, id);
+  if (busy[k]) {
+    if (next[k]) { next[k].v = v; return next[k].p; }
+    const n = next[k] = { v };
+    n.p = new Promise((a, z) => { n.a = a; n.b = z; });
     return n.p;
   }
-  busy[id] = 1;
-  const done = () => { busy[id] = 0; const n = next[id]; if (n) { next[id] = null; queue(id, n.v).then(n.a, n.b); } };
-  return req("/control|" + id + "/" + v).then(r => { done(); return r; }, e => { done(); throw e; });
+  busy[k] = 1;
+  const done = () => { busy[k] = 0; const n = next[k]; if (n) { next[k] = null; queue(b, id, n.v).then(n.a, n.b); } };
+  return b.req("/control|" + id + "/" + v).then(r => { done(); return r; }, e => { done(); throw e; });
 }
-/* Команда: элемент ждёт ответа платы (status), через 5 с без ответа - предупреждение */
+/* Команда: элемент ждёт ответа своей платы (status), через 5 с без ответа - предупреждение */
 function send(o, v, id) {
   id = id || o.id;
-  if (!IOT.isOpen()) { note("Нет связи с платой, команда не отправлена", "er", 4000); return false; }
+  if (!o.b.on()) { note(o.b.own ? "Нет связи с платой, команда не отправлена" : "Нет связи с платой «" + o.b.name + "», команда не отправлена", "er", 4000); return false; }
   const seq = o.seq = (o.seq || 0) + 1;
   o.pid = id; o.pend = 1; clearTimeout(o.pt);
   o.e.classList.remove("unk"); o.e.classList.add("pend"); o.why.hidden = true;
-  queue(id, String(v)).then(() => {
+  queue(o.b, id, String(v)).then(() => {
     if (o.seq === seq && o.pend) o.pt = setTimeout(() => { if (o.seq === seq && o.pend) fail(o, "Плата не подтвердила команду"); }, 5000);
   }, e => { if (o.seq === seq && o.pend) fail(o, e.message); });
   return true;
@@ -45,7 +176,7 @@ function fail(o, t) {
   o.pend = 0;
   o.e.classList.remove("pend"); o.e.classList.add("unk");
   o.why.textContent = t; o.why.hidden = false;
-  o.u(S.val[o.pid], o.pid, 1);  // показать то, что плата сообщила последним
+  o.u(o.b.val[o.pid], o.pid, 1);  // показать то, что плата сообщила последним
 }
 function confirm(o) { o.pend = 0; clearTimeout(o.pt); o.e.classList.remove("pend", "unk"); o.why.hidden = true; }
 
@@ -206,21 +337,21 @@ const MAKE = {
       if (ty == "time") { const m = /^(\d{1,2}):(\d\d)/.exec(x); return m ? two(+m[1]) + ":" + m[2] : ""; } return isNan(x) ? "" : x; };
     f.onchange = () => {
       let v = f.value;
-      if (v === "") { o.u(S.val[o.id], o.id, 1); if (ty != "number") note("Пустое значение не отправлено: плата записала бы 0", "", 4000); return; }
+      if (v === "") { o.u(o.b.val[o.id], o.id, 1); if (ty != "number") note("Пустое значение не отправлено: плата записала бы 0", "", 4000); return; }
       if (ty == "date") v = v.split("-").reverse().join(".");
       send(o, v);
     };
-    f.onkeydown = e => { if (e.key == "Enter") f.blur(); if (e.key == "Escape") { o.u(S.val[o.id], o.id, 1); f.blur(); } };
+    f.onkeydown = e => { if (e.key == "Enter") f.blur(); if (e.key == "Escape") { o.u(o.b.val[o.id], o.id, 1); f.blur(); } };
     o.e.append(f);
     o.ctl = [f];
     o.u = (x, id, force) => { if (force || document.activeElement !== f) f.value = to(x); };
   },
   chart(o, w) {
     o.e.classList.add("wide");
-    const did = o.id + "-date", c = cd(o.id);
+    const did = o.id + "-date", c = cd(o.b, o.id);
     o.cv = h("span.rv");
     o.di = h("input.in.dt", { type: "date", "aria-label": "День графика", title: DAYHINT });
-    o.td = h("button.btn.lnk", { type: "button", text: "Сегодня", hidden: true, title: DAYHINT, onclick: () => pick(o, today()) });
+    o.td = h("button.btn.lnk", { type: "button", text: "Сегодня", hidden: true, title: DAYHINT, onclick: () => pick(o, today(o.b)) });
     o.di.onchange = () => { if (o.di.value) pick(o, o.di.value.split("-").reverse().join(".")); };
     o.th.append(o.cv, o.di, o.td);
     o.svg = sv("svg", { role: "img", "aria-label": "График: " + (w.descr || o.id) });
@@ -236,7 +367,7 @@ const MAKE = {
     if (ro) ro.observe(o.cb);
     o.u = (x, id, force) => {
       if (id !== did) return;
-      if (force && c.want) { c.want = ""; chartsSoon(); }  // день не сменился: вернуть прежний график
+      if (force && c.want) { c.want = ""; chartsSoon(o.b); }  // день не сменился: вернуть прежний график
       if (c.want && x === c.want) c.want = "";
       c.date = x;
       dayShow(o);
@@ -246,19 +377,19 @@ const MAKE = {
 };
 
 /* ---------- графики ---------- */
-function cd(id) { return CH[id] || (CH[id] = { m: new Map() }); }
-function today() {
-  const m = /^(\d\d)\.(\d\d)\.(\d\d)\b/.exec(S.err.timenow || "");  // дата платы, если известна
+function cd(b, id) { return b.ch[id] || (b.ch[id] = { m: new Map() }); }
+function today(b) {
+  const m = /^(\d\d)\.(\d\d)\.(\d\d)\b/.exec(b.err.timenow || "");  // дата платы, если известна
   if (m) return m[1] + "." + m[2] + ".20" + m[3];
   const d = new Date();
   return two(d.getDate()) + "." + two(d.getMonth() + 1) + "." + d.getFullYear();
 }
 const iso = d => { const m = /^(\d\d)\.(\d\d)\.(\d{4})$/.exec(d || ""); return m ? m[3] + "-" + m[2] + "-" + m[1] : ""; };
 function dayShow(o) {
-  const c = cd(o.id), d = c.want || c.date || "", t = today();
+  const c = cd(o.b, o.id), d = c.want || c.date || "", t = today(o.b);
   o.di.value = iso(d);
   o.di.max = iso(t);
-  o.di.disabled = !IOT.isOpen();
+  o.di.disabled = !o.b.on();
   o.di.hidden = !d;
   o.di.title = d ? DAYHINT : "Время на плате ещё не получено: график начнётся после этого";
   o.td.hidden = !d || d == t;
@@ -267,12 +398,12 @@ function dayShow(o) {
 }
 /* Выбор дня: /control|<id>-date/дд.мм.гггг. Плата пришлёт историю этого дня (charta) всем */
 function pick(o, d) {
-  const c = cd(o.id);
+  const c = cd(o.b, o.id);
   if (!send(o, d, o.id + "-date")) return;
   c.want = d;
   c.m.clear();
   dayShow(o);
-  redraw(o.id);
+  redraw(o.b, o.id);
 }
 /* Точки {"x":..,"y1":..} разбираются без JSON.parse: в chartb значения бывают без кавычек (07.5, nan) */
 function pts(s) {
@@ -289,23 +420,23 @@ function pts(s) {
   }
   return r;
 }
-function addPts(id, a) {
+function addPts(b, id, a) {
   if (!a.length) return;
-  const c = cd(id);
+  const c = cd(b, id);
   a.forEach(p => c.m.set(p[0], p[1]));  // повтор точки с тем же x (ручная точка приходит дважды) заменяет прежнюю
   if (c.m.size > 20000) [...c.m.keys()].sort((x, y) => x - y).slice(0, c.m.size - 20000).forEach(k => c.m.delete(k));
-  redraw(id);
+  redraw(b, id);
 }
-function onCharta(m) { const t = (pj(m.meta) || {}).topic; if (t) addPts(last(t), pts(m.body)); }
-function onChartb(m) {
+function onCharta(b, m) { const t = (pj(m.meta) || {}).topic; if (t) addPts(b, last(t), pts(m.body)); }
+function onChartb(b, m) {
   const t = /"topic"\s*:\s*"([^"]*)"/.exec(m.body);
   if (!t) return;
   const id = last(t[1]);
-  if (/"status"\s*:\s*\[\s*\]/.test(m.body)) { cd(id).m.clear(); redraw(id); }  // за выбранный день данных нет
-  else addPts(id, pts(m.body));
+  if (/"status"\s*:\s*\[\s*\]/.test(m.body)) { cd(b, id).m.clear(); redraw(b, id); }  // за выбранный день данных нет
+  else addPts(b, id, pts(m.body));
 }
-function redraw(id) {
-  (byId[id] || []).forEach(o => {
+function redraw(b, id) {
+  (byId[key(b, id)] || []).forEach(o => {
     if (o.k != "chart" || o.rq) return;
     o.rq = requestAnimationFrame(() => { o.rq = 0; if (o.cb.isConnected) draw(o); });
   });
@@ -322,7 +453,7 @@ const hm = d => two(d.getHours()) + ":" + two(d.getMinutes()), dm = d => two(d.g
 const STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
 
 function draw(o) {
-  const c = cd(o.id), w = o.w, s = o.svg, W = o.cb.clientWidth, H = o.cb.clientHeight;
+  const c = cd(o.b, o.id), w = o.w, s = o.svg, W = o.cb.clientWidth, H = o.cb.clientHeight;
   s.textContent = ""; o.pts = null; o.cross = null; o.tip.hidden = true;
   s.setAttribute("viewBox", "0 0 " + W + " " + H);
   const p = [...c.m].sort((a, b) => a[0] - b[0]);
@@ -331,11 +462,11 @@ function draw(o) {
   o.cb.style.height = p.length ? o.hg : "110px";
   if (!p.length) {
     o.ce.hidden = false;
-    o.ce.textContent = chLoad ? "Загрузка…" : !c.date && !c.want ? "Время на плате ещё не получено" : "Нет данных за этот день";
+    o.ce.textContent = o.b.chLoad ? "Загрузка…" : !c.date && !c.want ? "Время на плате ещё не получено" : "Нет данных за этот день";
     return;
   }
   o.ce.hidden = true;
-  if (o.cb.clientHeight != H) return redraw(o.id);  // высота поменялась: рисовать по новой
+  if (o.cb.clientHeight != H) return redraw(o.b, o.id);  // высота поменялась: рисовать по новой
   if (W < 60 || H < 40) return;
   let n = 1;
   p.slice(-50).forEach(q => { n = Math.max(n, q[1].length); });
@@ -434,14 +565,15 @@ function hover(o, e) {
 }
 
 /* ---------- раскладка ---------- */
-function tile(w) {
+function tile(b, w) {
   const id = last(w.topic), k = kind(w);
-  const o = { id, w, k, ids: [], e: h("div.tl"), lb: h("span.lb", { text: w.descr || id, title: w.descr || id }), why: h("p.why", { hidden: true }) };
+  const o = { b, id, w, k, ids: [], e: h("div.tl"), lb: h("span.lb", { text: w.descr || id, title: w.descr || id }), why: h("p.why", { hidden: true }) };
   o.th = h("div.th", null, o.lb);
   o.e.append(o.th);
+  if (!b.own) o.e.append(o.bn = h("div.bn", { title: "Элемент платы " + b.name + " (" + b.ip + ")" }));  // чья это плата
   MAKE[k](o, w);
   o.e.append(o.why);
-  [id].concat(o.ids).forEach(i => (byId[i] = byId[i] || []).push(o));
+  [id].concat(o.ids).forEach(i => (byId[key(b, i)] = byId[key(b, i)] || []).push(o));
   tiles.push(o);
   return o.e;
 }
@@ -455,112 +587,139 @@ function render() {
   const wr = $("#ctw");
   if (!wr) return;
   wr.textContent = "";
-  if (!lay) {
-    wr.append(h("div.card.sec.wide", null, h("p.empty", { text: IOT.isOpen() ? "Загрузка…" : "Подключение к плате…" })));
-    return;
-  }
-  if (!lay.length) {
+  const pages = new Map();  // вкладка -> [[плата, элемент]]: сначала свои, потом других плат по порядку списка
+  [OWN].concat(RB).forEach(b => {
+    if (!b.lay) return;
+    const dates = new Set(b.lay.filter(w => kind(w) == "chart").map(w => last(w.topic) + "-date"));
+    b.lay.forEach(w => {
+      if (w.widget == "input" && dates.has(last(w.topic))) return;  // выбор дня - в заголовке графика
+      const g = String(w.page == null ? "" : w.page);
+      if (!pages.has(g)) pages.set(g, []);
+      pages.get(g).push([b, w]);
+    });
+  });
+  if (!OWN.lay) wr.append(h("div.card.sec.wide", null, h("p.empty", { text: IOT.isOpen() ? "Загрузка…" : "Подключение к плате…" })));
+  else if (!OWN.lay.length && !pages.size) {
     wr.append(h("div.card.sec.wide", null, h("div.empty", null,
       h("p", { text: "Здесь пока пусто. Добавьте элементы в «Конфигураторе», и они появятся на этой странице." }),
       h("p", { style: "margin-top:14px" }, h("a.btn.pri", { href: "#config" }, ico("cfg"), "Открыть Конфигуратор")))));
-    return;
   }
-  const dates = new Set(lay.filter(w => kind(w) == "chart").map(w => last(w.topic) + "-date"));
-  const pages = new Map();
-  lay.forEach(w => {
-    if (w.widget == "input" && dates.has(last(w.topic))) return;  // выбор дня - в заголовке графика
-    const g = String(w.page == null ? "" : w.page);
-    if (!pages.has(g)) pages.set(g, []);
-    pages.get(g).push(w);
-  });
+  if (!pages.size) return;
   pages.forEach((ws, g) => {
-    const body = h("div.tg"), cnt = ws.filter(w => kind(w) != "chart").length;
+    const body = h("div.tg"), cnt = ws.filter(x => kind(x[1]) != "chart").length;
     const sec = h("section.card.sec", null, h("header", null, h("h2", { text: g || "Без вкладки" })), body);
     if (cnt < ws.length) sec.classList.add("wide");
     sec.style.setProperty("--n", Math.max(1, Math.min(4, cnt <= 3 ? cnt : Math.ceil(cnt / 2))));
-    ws.forEach(w => body.append(tile(w)));
+    ws.forEach(x => body.append(tile(x[0], x[1])));
     wr.append(sec);
   });
   updAll();
   online();
 }
-function updAll() {
-  tiles.forEach(o => { [o.id].concat(o.ids).forEach(i => { if (o.k != "chart" || i != o.id) o.u(S.val[i], i); }); if (o.k == "chart") { dayShow(o); redraw(o.id); } });
+function updAll(b) {  // без платы - все
+  tiles.forEach(o => {
+    if (b && o.b !== b) return;
+    [o.id].concat(o.ids).forEach(i => { if (o.k != "chart" || i != o.id) o.u(o.b.val[i], i); });
+    if (o.k == "chart") { dayShow(o); redraw(o.b, o.id); }
+  });
 }
-function onVal(id, v) {
-  (byId[id] || []).forEach(o => {
+function days(b) { tiles.forEach(o => { if (o.b === b && o.k == "chart") dayShow(o); }); }
+function onVal(b, id, v) {
+  (byId[key(b, id)] || []).forEach(o => {
     if (o.k == "chart" && id == o.id + "-date") {
-      const c = cd(o.id);
-      if (!c.want && c.date !== undefined && c.date !== v) { c.m.clear(); chartsSoon(); }  // день сменили не здесь
+      const c = cd(b, o.id);
+      if (!c.want && c.date !== undefined && c.date !== v) { c.m.clear(); chartsSoon(b); }  // день сменили не здесь
     }
     if (o.pend && o.pid === id) confirm(o);
     o.u(v, id);
   });
 }
+const stText = b => b.st == "full" ? "плата занята" : b.st == "con" ? "подключение…" : "нет связи";
 function online() {
-  const on = IOT.isOpen(), wr = $("#ctw");
+  const wr = $("#ctw");
   if (!wr) return;
-  wr.classList.toggle("off", !on);
-  tiles.forEach(o => (o.ctl || []).forEach(c => { c.disabled = !on; }));
-  tiles.forEach(o => { if (o.k == "chart") dayShow(o); });
-  const m = $("#ctm");
-  m.hidden = on && !err;
-  m.textContent = err || (IOT.B.st == "away" ? "Открыто в другом окне: значения не обновляются" : "Нет связи с платой: показаны последние известные значения, управление недоступно");
+  tiles.forEach(o => {
+    const on = o.b.on();
+    o.e.classList.toggle("off", !on);
+    (o.ctl || []).forEach(c => { c.disabled = !on; });
+    if (o.k == "chart") dayShow(o);
+    if (o.bn) o.bn.textContent = o.b.name + (on ? "" : " · " + stText(o.b));
+  });
+  const on = IOT.isOpen(), m = $("#ctm");
+  m.hidden = on && !OWN.msg;
+  m.textContent = OWN.msg || (IOT.B.st == "away" ? "Открыто в другом окне: значения не обновляются" : RB.length ?
+    "Нет связи с этой платой: её элементы показаны с последними известными значениями, управление ими недоступно" :
+    "Нет связи с платой: показаны последние известные значения, управление недоступно");
+  /* другие платы без связи или с ошибкой: строка под заголовком (о плате, чьих элементов ещё не видно, больше негде сказать) */
+  const bad = RB.filter(b => b.run && (b.on() ? b.msg : b.st != "con")), s = $("#ctb");
+  s.hidden = !bad.length;
+  s.textContent = bad.length ? "Другие платы: " + bad.map(b => b.name + " (" + b.ip + ") — " + (b.on() ? b.msg : stText(b))).join("; ") : "";
 }
 
-/* ---------- загрузка: layout, затем значения, затем история графиков ---------- */
-async function load() {
-  const my = ++loading;
+/* ---------- загрузка: layout, затем значения, затем история графиков. Для каждой платы своя ---------- */
+async function load(b) {
+  const my = ++b.loading;
   try {
-    const r = await req("/|");
-    if (my !== loading) return;
+    const r = await b.req("/|");
+    if (my !== b.loading) return;
     const raw = r.get("layout");
     let a = raw == null ? [] : pj(raw);  // нет layout.json - плата ничего не присылает
     if (!Array.isArray(a)) throw new Error("Файл layout.json на плате повреждён");
     a = a.filter(w => w && typeof w == "object" && last(w.topic)).sort((x, y) => num(x.order, 0) - num(y.order, 0));
-    const js = JSON.stringify(a);
-    err = "";
-    if (js !== layRaw || !tiles.length) { layRaw = js; lay = a; render(); } else online();
-    await req("/params|");
-    if (my !== loading) return;
-    updAll();
-    if (tiles.some(o => o.k == "chart")) await charts(my);
+    const js = JSON.stringify(a), ch = js !== b.layRaw || (b.own && !tiles.length);
+    b.msg = "";
+    b.layRaw = js; b.lay = a;
+    if ((b.own && sync()) || ch) render(); else online();  // свой layout известен: убрать из списка эту же плату под другим адресом
+    await b.req("/params|");
+    if (my !== b.loading) return;
+    updAll(b);
+    if (tiles.some(o => o.b === b && o.k == "chart")) await charts(b, my);
   } catch (e) {
-    if (my !== loading) return;
-    err = e.message;
+    if (my !== b.loading) return;
+    b.msg = e.message;
     online();
   }
 }
-async function charts(my) {
-  clearTimeout(chT);
-  tiles.forEach(o => { if (o.k == "chart") { const c = cd(o.id); c.m.clear(); c.want = ""; c.date = S.val[o.id + "-date"]; } });
-  chLoad = true;
-  updAll();
-  try { await req("/charts|", { t: 30000 }); } finally {
-    if (!my || my === loading) { chLoad = false; tiles.forEach(o => { if (o.k == "chart") redraw(o.id); }); }
+async function charts(b, my) {
+  clearTimeout(b.chT);
+  tiles.forEach(o => { if (o.b === b && o.k == "chart") { const c = cd(b, o.id); c.m.clear(); c.want = ""; c.date = b.val[o.id + "-date"]; } });
+  b.chLoad = true;
+  updAll(b);
+  try { await b.req("/charts|", { t: 30000 }); } finally {
+    if (!my || my === b.loading) { b.chLoad = false; tiles.forEach(o => { if (o.b === b && o.k == "chart") redraw(b, o.id); }); }
   }
 }
-function chartsSoon() { clearTimeout(chT); chT = setTimeout(() => { if (IOT.isOpen()) charts(0).catch(() => {}); }, 600); }
+function chartsSoon(b) { clearTimeout(b.chT); b.chT = setTimeout(() => { if (b.on()) charts(b, 0).catch(() => {}); }, 600); }
+/* «Обновить»: все платы; к другой плате без связи - попытка сразу */
+function refresh() {
+  if (IOT.isOpen()) load(OWN);
+  RB.forEach(b => { if (b.on()) load(b); else if (b.run && !b.ws) { b.retry = 0; rOpen(b); } });
+}
 
 IOT.page({
   n: 10, id: "control", title: "Управление", icon: "pow", group: "Работа",
   show(m, ctx) {
-    el = m; err = "";
-    ro = window.ResizeObserver ? new ResizeObserver(es => es.forEach(e => { const o = tiles.find(t => t.cb === e.target); if (o) redraw(o.id); })) : null;
+    el = m; OWN.msg = "";
+    ro = window.ResizeObserver ? new ResizeObserver(es => es.forEach(e => { const o = tiles.find(t => t.cb === e.target); if (o) redraw(o.b, o.id); })) : null;
     el.append(h("div.head", null, h("h1", { text: "Управление" }), h("p", { text: "Датчики, выходы и графики" }), h("span.sp"),
-      h("button.btn", { type: "button", title: "Загрузить элементы и значения заново", onclick: () => { if (IOT.isOpen()) load(); } }, ico("rbt"), h("span", { text: "Обновить" }))),
+      h("button.btn", { type: "button", title: "Загрузить элементы и значения заново", onclick: refresh }, ico("rbt"), h("span", { text: "Обновить" }))),
       h("p.warn#ctm", { hidden: true, style: "margin-bottom:12px" }),
+      h("p.cbs#ctb", { hidden: true }),
       h("div.cw#ctw"));
+    sync();
     render();
-    ctx.on("val", onVal);
-    ctx.on("vals", updAll);
-    ctx.on("st", online);
-    ctx.on("err", () => tiles.forEach(o => { if (o.k == "chart") dayShow(o); }));
-    ctx.on("bin:charta", onCharta);
-    ctx.on("bin:chartb", onChartb);
-    if (IOT.isOpen()) load();
+    tick = Date.now();
+    live = setInterval(rTick, 3000);
+    ctx.on("val", (id, v) => onVal(OWN, id, v));
+    ctx.on("vals", () => updAll(OWN));
+    ctx.on("st", s => { RB.forEach(s == "away" ? rStop : rStart); online(); });  // вкладку открыли в другом окне: другие платы тоже отпустить
+    ctx.on("err", () => days(OWN));
+    ctx.on("dev", () => { if (sync()) render(); });
+    ctx.on("bin:charta", m => onCharta(OWN, m));
+    ctx.on("bin:chartb", m => onChartb(OWN, m));
+    if (IOT.isOpen()) load(OWN);
   },
-  reload: load,
-  leave() { loading++; clearTimeout(chT); drop(); ro = null; el = null; }
+  reload: () => load(OWN),
+  leave() { OWN.loading++; clearTimeout(OWN.chT); RB.forEach(rStop); clearInterval(live); drop(); ro = null; el = null; }
 });
 })();

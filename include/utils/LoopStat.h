@@ -15,3 +15,4 @@ void heapStat(const __FlashStringHelper* group, const String& name);  // то ж
 String loopStatMinute();  // наибольшая задержка с прошлого вызова
 String loopStatMax();     // наибольшая задержка за время работы, без первой минуты
 String heapStatMin();     // наименьший остаток памяти, чем плата была занята и когда
+uint32_t heapStatMinValue();  // то же числом, байт
