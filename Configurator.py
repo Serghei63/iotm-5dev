@@ -70,7 +70,7 @@ def scan_modules(profile):
         path = info.parent.relative_to(BASE).as_posix()
         seen.add(path)
         try:
-            data = json.loads(info.read_text(encoding="utf-8"))
+            data = json.loads(info.read_text(encoding="utf-8-sig"))
             section, default = data["menuSection"], data["defActive"]
         except (OSError, ValueError, KeyError) as e:
             errors.append(f"{path}/modinfo.json: {e!r}")
@@ -105,7 +105,7 @@ def left_out(profile, board):
     kind = "esp32*" if "esp32" in board else "bk72*" if "bk72" in board else "esp82*"
     names = []
     for module in (m for modules in profile["modules"].values() for m in modules if m["active"]):
-        libs = json.loads((BASE / module["path"] / "modinfo.json").read_text(encoding="utf-8"))["usedLibs"]
+        libs = json.loads((BASE / module["path"] / "modinfo.json").read_text(encoding="utf-8-sig"))["usedLibs"]
         if ("exclude" in libs[board]) if board in libs else kind not in libs:
             names.append(module["path"].split("/")[-1])
     return names
@@ -166,7 +166,7 @@ class App:
         except tk.TclError:
             pass
 
-        self.profile = json.loads(PROFILE.read_text(encoding="utf-8"))
+        self.profile = json.loads(PROFILE.read_text(encoding="utf-8-sig"))
         self.new, removed, errors = scan_modules(self.profile)
         self.setting_vars, self.module_vars = {}, {}
         self.tasks = queue.Queue()
@@ -294,7 +294,7 @@ class App:
             return "Готовой прошивки для неё ещё нет"
         text, ticked = "Прошивка от " + date(built), {path for path, var in self.module_vars.items() if var.get()}
         try:
-            modules = json.loads((folder / "flashProfile.json").read_text(encoding="utf-8"))["modules"]
+            modules = json.loads((folder / "flashProfile.json").read_text(encoding="utf-8-sig"))["modules"]
             if ticked != {m["path"] for items in modules.values() for m in items if m["active"]}:
                 return text + ", модули в ней другие"
         except (OSError, ValueError, KeyError):
@@ -368,7 +368,7 @@ class App:
         try:
             self.collect()
             text = json.dumps(self.profile, ensure_ascii=False, indent=4)
-            if text != PROFILE.read_text(encoding="utf-8"):  # иначе в .bak попал бы тот же самый профиль
+            if text != PROFILE.read_text(encoding="utf-8-sig"):  # иначе в .bak попал бы тот же самый профиль
                 shutil.copy(PROFILE, str(PROFILE) + ".bak")
                 PROFILE.write_text(text, encoding="utf-8")
         except (OSError, ValueError) as e:
@@ -401,7 +401,7 @@ class App:
             return
         if MODULES not in source.parents:
             try:
-                info = json.loads((source / "modinfo.json").read_text(encoding="utf-8"))
+                info = json.loads((source / "modinfo.json").read_text(encoding="utf-8-sig"))
                 folder = {"virtual_elments": "virtual", "sensors": "sensors",
                           "executive_devices": "exec", "screens": "display"}[info["menuSection"]]
                 target = MODULES / folder / source.name
@@ -526,6 +526,9 @@ class App:
 
         self.stage = "Запускаю PlatformIO"
         if self.run([pio, "run", "-e", board], watch, PLATFORMIO_BUILD_DIR=str(WORK / board)):
+            if not str(BASE).isascii():  # инструменты сборки часто не понимают такие пути и пишут непонятную ошибку
+                reasons.insert(0, "В пути к папке проекта есть русские буквы или другие не латинские знаки:\n%s\n"
+                                  "PlatformIO с такими путями часто не собирает. Перенесите папку, например, в C:\\iotmanager и соберите снова." % BASE)
             if not reasons:
                 self.say("\n".join(errors[:8] or last))
                 reasons.append("Прошивка не собрана.\n\n" + "\n".join(errors[:1] or last))

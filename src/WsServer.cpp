@@ -5,6 +5,8 @@ extern IoTScenario iotScen;
 // авторизация веб-интерфейса, см. StandWebServer.cpp
 extern String settingsFlashJson;
 extern bool wsClientAuthenticated[WEBSOCKETS_CLIENT_MAX];
+// Место занято страницей интерфейса (прислала /page|). Страница у платы одна: новая отключает прежнюю
+static bool wsIsPage[WEBSOCKETS_CLIENT_MAX] = {false};
 extern bool webAuthEnabled();
 extern bool webCredsMatch(const String& user, const String& pass);
 extern bool authTokenValid(const String& token);
@@ -109,6 +111,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
         case WStype_DISCONNECTED: {
             if (num < WEBSOCKETS_CLIENT_MAX) {
                 wsClientAuthenticated[num] = false;
+                wsIsPage[num] = false;
                 ws_clients[num] = -1;
                 wsSenderReset(num);
             }
@@ -117,12 +120,20 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
         } break;
 
         case WStype_CONNECTED: {
-            if (num < WEBSOCKETS_CLIENT_MAX) wsClientAuthenticated[num] = false;
+            if (num < WEBSOCKETS_CLIENT_MAX) {
+                wsClientAuthenticated[num] = false;
+                wsIsPage[num] = false;
+            }
             wsSenderReset(num);
             wsClientAlive(num);  // иначе новому клиенту достанется счётчик прежнего и его сразу отключит
             // IPAddress ip = standWebSocket.remoteIP(num);
             SerialPrint("i", "WS " + String(num), F("WS client connected"));
-            if (num >= WS_PAGES_MAX) {
+            // Считаем страницы, а не номер места: место с меньшим номером могло быть занято рукопожатием
+            // другой вкладки, и тогда третья настоящая страница получала отказ
+            uint8_t pages = 0;
+            for (uint8_t i = 0; i < WEBSOCKETS_CLIENT_MAX; i++)
+                if (i != num && standWebSocket.clientIsReady(i)) pages++;
+            if (pages >= WS_PAGES_MAX) {
                 // Каждая страница занимает память платы. Лишней отвечаем, что мест нет, остальные продолжают работать.
                 // Место освободится, как только одну из страниц закроют или свернут
                 SerialPrint("E", "WS", F("Too many clients, new one rejected"));
@@ -161,7 +172,7 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
             // Команды раздела "Управление" доступны без пароля, все остальные - только после входа
             bool openCmd = headerStr == "/pi|" || headerStr == "/tst|" || headerStr == "/|" ||
                            headerStr == "/params|" || headerStr == "/charts|" || headerStr == "/control|" ||
-                           headerStr == "/devlist|" || headerStr == "/auth|";
+                           headerStr == "/devlist|" || headerStr == "/auth|" || headerStr == "/page|";
             if (!openCmd && !wsClientAllowed(num)) {
                 sendTextToWs(num, F("/authreq|"));
                 SerialPrint("E", "WS " + String(num), String(F("Access denied: ")) + headerStr);
@@ -189,6 +200,20 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                 }
             }
 
+            // Страница интерфейса. Открыта может быть только одна: прежней сообщаем /away| и отключаем её,
+            // чтобы две вкладки не делили память платы. Прежняя сама не переподключается, иначе вкладки выбивали бы
+            // друг друга по кругу. UpdateDevices и другие платы /page| не шлют и страницу не трогают
+            if (headerStr == "/page|" && num < WEBSOCKETS_CLIENT_MAX) {
+                for (uint8_t i = 0; i < WEBSOCKETS_CLIENT_MAX; i++) {
+                    if (i == num || !wsIsPage[i]) continue;
+                    wsIsPage[i] = false;
+                    if (standWebSocket.clientIsReady(i)) standWebSocket.sendTXT(i, "/away|");
+                    SerialPrint("i", "WS " + String(i), F("page closed: opened in another window"));
+                    disconnectWSClient(i);
+                }
+                wsIsPage[num] = true;
+                sendTextToWs(num, F("/pageok|"));
+            }
             if (headerStr == "/pi|") {
                 sendTextToWs(num, F("/po|"));
                 Serial.printf_P(PSTR("Ping client: %u\n"), num);
@@ -286,7 +311,11 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
                     replySaved(num, F("settings"), false);
                     break;
                 }
+#ifdef WIFI_ASYNC
+                String oldNets = jsonReadStr(settingsFlashJson, F("routerssid")) + "\n" + jsonReadStr(settingsFlashJson, F("routerpass"));
+#endif
                 writeUint8tToString(payload, length, headerLenth, settingsFlashJson);
+                settingsAccepted();
                 sysConfigRefresh();
                 replySaved(num, F("settings"), writeFileUint8tByFrames(F("settings.json"), payload, length, headerLenth, 256));
                 sendStringToWs("errors", errorsHeapJson, num);
@@ -295,12 +324,10 @@ void webSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length)
 #ifdef WIFI_BACKGROUND
                 wifiSettingsChanged();
 #endif
-#ifdef WIFI_ASYNC                
-                settingsFlashJson = readFile(F("settings.json"), 4096);
-                settingsFlashJson.replace("\r\n", "");
-                sysConfigRefresh();
-                Serial.println(settingsFlashJson);
-                WiFiUtilsItit();
+#ifdef WIFI_ASYNC
+                // настройки в памяти уже новые. Перечитывать файл незачем: при нехватке памяти вместо них было бы "failed".
+                // Подключение переделываем, только если изменились сети, иначе любое сохранение рвало бы связь
+                if (oldNets != jsonReadStr(settingsFlashJson, F("routerssid")) + "\n" + jsonReadStr(settingsFlashJson, F("routerpass"))) WiFiUtilsItit();
 #endif                
             }
 

@@ -57,7 +57,13 @@ public:
         if(command == "map" && param.size() == 5) {
             IoTValue valTmp;
             valTmp.isDecimal = true;
-            valTmp.valD = map(param[0].valD, param[1].valD, param[2].valD, param[3].valD, param[4].valD);
+            // map() из ядра считает в целых числах: дробь терялась, а при одинаковых границах входа плата делила на ноль
+            float inMin = param[1].valD, inMax = param[2].valD, outMin = param[3].valD, outMax = param[4].valD;
+            if (inMax == inMin) {
+                SerialPrint("E", F("IoTMath"), F("map: границы входа совпадают"));
+                return {};
+            }
+            valTmp.valD = (param[0].valD - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
             //SerialPrint("i", F("IoTMath"), F("Mapping value done."));
             return valTmp;
         } else if(command == "convertTime" && param.size() == 5) {

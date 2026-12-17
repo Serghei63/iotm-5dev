@@ -54,6 +54,7 @@ class IoTItem {
     String getSubtype();
 
     String getID();
+    const char* idChars() const { return _id.c_str(); }  // без копии строки: для частых вызовов
     uint32_t getIDHash() const { return _idHash; }
     bool isStrInID(const String& str);
     int getIntFromNet();

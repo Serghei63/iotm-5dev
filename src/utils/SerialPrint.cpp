@@ -24,8 +24,18 @@ void SerialPrint(const String& errorLevel, const String& module, const String& m
     if (toWs) sendStringToWs(F("corelg"), tosend, -1);
 
     // создаем событие об ошибке для возможной реакции в сценарии
+    // Повторная ошибка обновляет уже созданный элемент и продлевает ему жизнь. Раньше каждая создавала новый,
+    // около 300 байт на 7 с: несколько датчиков на оборванной линии съедали четверть памяти
     if (toScenario) {
         cleanString(tosend);
-        createItemFromNet(itemId + F("_onError"), tosend, 1);
+        String errId = itemId + F("_onError");
+        IoTItem* old = findIoTItem(errId);
+        if (old && !old->iAmLocal) {
+            old->setIntFromNet(6);  // как у нового: интервал 1 с и запас 5 с
+            old->setValue(tosend, false);
+            generateEvent(old->getIDHash(), tosend);
+        } else {
+            createItemFromNet(errId, tosend, 1);
+        }
     }
 }

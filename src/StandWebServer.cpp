@@ -267,6 +267,7 @@ void standWebServerInit() {
         if ((ssid || pass) && !isNetworkActive()) {
             if (ssid) jsonWriteStr(settingsFlashJson, F("routerssid"), HTTP.arg(F("routerssid")));
             if (pass) jsonWriteStr(settingsFlashJson, F("routerpass"), HTTP.arg(F("routerpass")));
+            settingsAccepted();  // плата без сети: подключить её важнее, чем сохранить испорченный файл настроек
             syncSettingsFlashJson();
             HTTP.send(200, F("text/plain"), "ok");
 #ifdef WIFI_BACKGROUND
@@ -609,6 +610,31 @@ static String fileTag(File& file) {
     return tag;
 }
 
+// Метка файла считается чтением всего файла (index.html до 300 КБ), и потом он читается ещё раз для отправки.
+// Поэтому метку запоминаем. Файлы на плате меняются через /edit, тогда запомненное сбрасывается
+struct FileTagCache {
+    String path;
+    size_t size = 0;
+    String tag;
+};
+static FileTagCache tagCache[3];
+static uint8_t tagCacheNext = 0;
+
+static void fileTagsClear() {
+    for (auto& t : tagCache) t.path = "";
+}
+
+static String cachedFileTag(const String& path, File& file) {
+    size_t size = file.size();
+    for (auto& t : tagCache)
+        if (t.path == path && t.size == size) return t.tag;
+    FileTagCache& t = tagCache[tagCacheNext++ % 3];
+    t.tag = fileTag(file);
+    t.path = path;
+    t.size = size;
+    return t.tag;
+}
+
 bool handleFileRead(String path) {
     //    DBG_OUTPUT_PORT.println(String("handleFileRead: ") + path);
     if (path.endsWith("/")) {
@@ -635,7 +661,7 @@ bool handleFileRead(String path) {
     if (FileFS.exists(path)) {
         File file = FileFS.open(path, "r");
         if (open && file.size() && file.size() <= FILE_TAG_MAX_SIZE) {
-            String tag = fileTag(file);
+            String tag = cachedFileTag(path, file);
             HTTP.sendHeader(F("Cache-Control"), F("no-cache"));  // хранить можно, но перед показом спросить плату
             HTTP.sendHeader(F("ETag"), tag);
             if (HTTP.header(F("If-None-Match")) == tag) {
@@ -692,6 +718,30 @@ static bool roomForCopy(size_t size) {
     return total > used + size + 16384;  // с запасом на служебные блоки
 }
 
+// Настройки, конфигурация, сценарий, панель: они есть только на плате. Если такой файл перезаписывать на месте
+// и связь оборвётся, он пропадёт. Файлы интерфейса можно загрузить заново, их при нехватке места пишем на месте
+static bool precious(const String& path) {
+    return path == F("/settings.json") || path == F("/config.json") || path == F("/scenario.txt") || path == F("/layout.json") ||
+           path == F("/values.json") || (path.startsWith(F("/dash")) && path.endsWith(F(".json")));
+}
+
+// settings.json, который плата не сможет прочитать, оставил бы её без сети
+static bool settingsFileValid(const String& path) {
+    File f = FileFS.open(path, "r");
+    if (!f) return false;
+    size_t size = f.size();
+    String text;
+    f.setTimeout(0);  // на ESP32 иначе в конце файла ожидание на секунду
+    if (size < SETTINGS_MAX_SIZE) text = f.readString();
+    f.close();
+    if (text.length() != size || size < 2) return false;
+    if (text.startsWith("\xEF\xBB\xBF")) text.remove(0, 3);
+    StaticJsonDocument<16> filter;
+    filter["-"] = true;  // содержимое не нужно, только проверяем запись
+    StaticJsonDocument<64> doc;
+    return !deserializeJson(doc, text, DeserializationOption::Filter(filter)) && doc.is<JsonObject>();
+}
+
 static void uploadFailed(const __FlashStringHelper* error) {
     uploadError = error;
     if (uploadFile) uploadFile.close();
@@ -716,15 +766,32 @@ void handleFileUpload() {
         size_t size = HTTP.clientContentLength();
 #endif
         uploadDirect = !roomForCopy(size);
+        if (uploadDirect && precious(uploadPath)) {
+            // лучше отказать, чем рисковать единственной копией
+            uploadError = F("NO SPACE: мало места на плате, файл не заменён. Удалите ненужные файлы (картинки, старые графики)");
+            return;
+        }
         if (uploadDirect) wsFileChanging(uploadPath);
         uploadFile = FileFS.open(uploadDirect ? uploadPath : tmpPath(uploadPath), "w");
         if (!uploadFile) uploadError = F("CREATE FAILED");
     } else if (upload.status == UPLOAD_FILE_WRITE) {
         if (uploadFile && uploadFile.write(upload.buf, upload.currentSize) != upload.currentSize) uploadFailed(F("WRITE FAILED"));
     } else if (upload.status == UPLOAD_FILE_END) {
+        fileTagsClear();
         if (!uploadFile) return;
         uploadFile.close();
+        if (uploadPath == F("/settings.json") && !settingsFileValid(tmpPath(uploadPath))) {
+            FileFS.remove(tmpPath(uploadPath));
+            uploadError = F("BAD SETTINGS: файл не является объектом json или больше 4 КБ, плата его не прочитает. Не заменён");
+            return;
+        }
         if (!uploadDirect && !replaceFile(uploadPath, upload.totalSize)) uploadError = F("WRITE FAILED");
+        // иначе при переходе на летнее время в файл записались бы прежние настройки из памяти
+        else if (uploadPath == F("/settings.json") && reloadSettings()) {
+#ifdef WIFI_BACKGROUND
+            wifiSettingsChanged();
+#endif
+        }
     } else if (upload.status == UPLOAD_FILE_ABORTED) {
         if (uploadFile) uploadFailed(F("ABORTED"));
     }
@@ -797,6 +864,7 @@ void deleteRecursive(String path) {
    Delete folder  | parent of deleted folder, or remaining ancestor
 */
 void handleFileDelete() {
+    fileTagsClear();
     String path = HTTP.arg(0);
     #ifndef LIBRETINY
     if (path.isEmpty() || path == "/") {

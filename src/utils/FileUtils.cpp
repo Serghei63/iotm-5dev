@@ -165,6 +165,8 @@ const String readFile(const String& filename, size_t max_size) {
         if (path == "/config.json") return "[]";
         return "large";
     }
+    // На ESP32 readString() читает по символу и в конце файла ждёт по таймауту целую секунду
+    file.setTimeout(0);
     String temp = file.readString();
     file.close();
     // памяти не хватило: часть файла, выданная за целый файл, хуже, чем отказ

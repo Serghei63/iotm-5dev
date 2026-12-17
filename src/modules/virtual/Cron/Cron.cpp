@@ -65,15 +65,19 @@ class Cron : public IoTItem {
     }
 
     void setValue(const IoTValue& Value, bool genEvent) {
-        if (!_time_isTrust) return;
-
         value = Value;
         _pause = false;
-        initCron();
-        
         if (_needSave) {
             storeValue(_id, value.valS);
         }
+        // Раньше до синхронизации времени новое расписание молча терялось. Теперь оно применится, как только
+        // время станет известно: doByInterval() вызовет initCron(), пока _isInit ложно
+        if (!_time_isTrust) {
+            _isInit = false;
+            SerialPrint("i", "Cron", F("время ещё не известно, расписание применится после синхронизации"), _id);
+            return;
+        }
+        initCron();
 
         bool _needSaveBak = _needSave;
         _needSave = false;

@@ -29,6 +29,8 @@
 #define WIFI_SCAN_FRESH_MS 10000UL       // список сетей моложе этого по запросу не обновляем
 #define WIFI_SETTINGS_DELAY_MS 1500UL    // после сохранения настроек даём уйти ответу браузеру
 #define WIFI_MAX_LIST 30                 // больше сетей в список для веб-интерфейса не берём
+#define WIFI_MQTT_STUCK_MS 900000UL      // MQTT не подключается столько при «подключённом» Wi-Fi - переподключаем Wi-Fi
+#define WIFI_LAST_FILE "wifi_last.json"  // последняя сеть, к которой плата подключилась
 
 enum WifiPhase : uint8_t { WIFI_NOT_STARTED, WIFI_CONNECTING, WIFI_ONLINE, WIFI_LOST, WIFI_WAITING };
 
@@ -68,10 +70,41 @@ static uint32_t networkKey(uint8_t i) {
     return key ? key : 1;
 }
 
+static size_t settingsNets = 0;  // сколько сетей в ssids взято из настроек, остальная - последняя рабочая
+static bool lastKnown = false;   // есть последняя рабочая сеть
+
+// Последняя сеть, к которой плата подключилась, пробуется после сетей из настроек. Если в настройках сохранили
+// неверный пароль или убрали сеть, иначе после отключения питания плата осталась бы только на своей точке доступа,
+// а платы обновляются только по Wi-Fi
 static void loadNetworks() {
     ssids.clear();
     passwords.clear();
     readNetworks(ssids, passwords);
+    settingsNets = ssids.size();
+    String text = FileFS.exists(filepath(F(WIFI_LAST_FILE))) ? readFile(F(WIFI_LAST_FILE), 300) : String();
+    String ssid, pass;
+    lastKnown = text.startsWith("{") && jsonRead(text, F("ssid"), ssid, false) && ssid != "";
+    if (!lastKnown) return;
+    jsonRead(text, F("pass"), pass, false);
+    for (size_t i = 0; i < ssids.size(); i++)
+        if (ssids[i] == ssid && passwords[i] == pass) return;
+    ssids.push_back(ssid);
+    passwords.push_back(pass);
+}
+
+static void rememberNetwork(uint8_t i) {
+    if (i >= settingsNets) {
+        SerialPrint("E", F("WIFI"), String(F("сети из настроек не подошли, подключились к последней рабочей: ")) + ssids[i] + F(". Проверьте настройки сети"));
+        return;
+    }
+    String json = F("{\"ssid\":");
+    jsonAppendString(json, ssids[i]);
+    json += F(",\"pass\":");
+    jsonAppendString(json, passwords[i]);
+    json += '}';
+    if (readFile(F(WIFI_LAST_FILE), 300) == json) return;  // flash не изнашиваем
+    writeFile(F(WIFI_LAST_FILE), json);
+    lastKnown = true;
 }
 
 static uint32_t readSettingsKey() {
@@ -243,7 +276,10 @@ static void nextNetwork() {
 static void onConnected() {
     // связь моргнула и вернулась сама: адрес прежний, для остальных модулей ничего не изменилось
     bool resumed = phase == WIFI_LOST && WiFi.localIP() == lastIp;
-    if (phase == WIFI_CONNECTING) provenKey = networkKey(queue[queuePos]);
+    if (phase == WIFI_CONNECTING) {
+        provenKey = networkKey(queue[queuePos]);
+        rememberNetwork(queue[queuePos]);
+    }
     setPhase(WIFI_ONLINE);
     ssids.clear();
     passwords.clear();
@@ -360,7 +396,7 @@ static void stepWaiting(unsigned long now) {
     // Если раньше сети из настроек прочитать не удалось (не хватило памяти), пробуем ещё раз,
     // иначе плата останется на своей точке доступа до перезагрузки
     if (!settingsKey) settingsKey = readSettingsKey();
-    if (settingsKey) startScan(true);
+    if (settingsKey || lastKnown) startScan(true);
 }
 
 void wifiLoop() {
@@ -386,6 +422,22 @@ void wifiLoop() {
         }
         // точка доступа больше не нужна; если на ней кто-то сидит, даём время увидеть новый адрес платы
         if (apUp && now - phaseAt >= (getNumAPClients() ? WIFI_AP_KEEP_CLIENT_MS : WIFI_AP_KEEP_MS)) stopAP();
+
+        // Wi-Fi «подключён», а данные не идут: так бывает после сбоя роутера. Сам Wi-Fi тогда не переподключится никогда.
+        // Признак - MQTT долго не может подключиться. Если сломан сам брокер, переподключение лишь ненадолго прервёт связь
+        static unsigned long mqttOkAt = 0, mqttCheckAt = 0;
+        if (now - mqttCheckAt >= 60000UL) {
+            mqttCheckAt = now;
+            if (mqttIsConnect() || jsonReadStr(settingsFlashJson, F("mqttServer"), false) == "" || now - phaseAt < WIFI_MQTT_STUCK_MS)
+                mqttOkAt = now;
+            else if (now - mqttOkAt >= WIFI_MQTT_STUCK_MS) {
+                SerialPrint("E", F("WIFI"), F("MQTT не подключается 15 минут, переподключаю Wi-Fi"));
+                mqttOkAt = now;
+                WiFi.disconnect();
+                setPhase(WIFI_LOST);
+                return;
+            }
+        }
     } else if (connected) {
         onConnected();
         return;

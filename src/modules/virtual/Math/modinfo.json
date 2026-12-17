@@ -3,7 +3,7 @@
     "configItem": [
         {
             "global": 0,
-            "name": "Math library",
+            "name": "Математика",
             "type":  "Reading",
             "subtype": "IoTMath",
             "id": "math",

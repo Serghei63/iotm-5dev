@@ -4,6 +4,24 @@
 
 extern IoTGpio IoTgpio;
 
+// Число из видимого значения элемента. false, если элемента нет, значение пустое, не число или nan
+static bool itemNumber(const String &id, float &out)
+{
+    if (id == "") return false;
+    IoTItem *item = findIoTItem(id);
+    if (!item) return false;
+    String text = item->getValue();
+    const char *start = text.c_str();
+    char *end;
+    float v = strtof(start, &end);
+    if (end == start || isnan(v) || isinf(v)) return false;
+    out = v;
+    return true;
+}
+
+// Температура, которую может показать исправный датчик. Отказ Ds18b20 (-127) сюда не попадает
+static bool tempOk(float t) { return t >= -55 && t <= 125; }
+
 class ThermostatGIST : public IoTItem
 {
 private:
@@ -11,13 +29,12 @@ private:
     String _term_id;        // термометр
     String _term_rezerv_id; // резервный термометр
     String _rele;           // реле
-    float pv_last = 0;      // предыдущая температура
     float _gist = 1;        // гистерис
-    float sp, pv, pv2;
-    String interim;
     int enable = 1;
     int _direction = 0;
-    int _releCmd = -1;  // последняя команда реле, -1 - команд ещё не было
+    int _fail = 0;          // реле при отказе датчиков и при выключении термостата: -1 не трогать, 0 выключить, 1 включить
+    bool _failed = false;   // об отказе пишем в журнал один раз
+    int _releCmd = -1;      // последняя команда реле, -1 - команд ещё не было
 
     // Реле управляем, только когда его состояние должно измениться.
     // Реле с интервалом само выключается по времени, ему команду повторяем, как продление
@@ -30,6 +47,11 @@ private:
         rele->setValue(state ? "1" : "0", true);
     }
 
+    void safeRele()
+    {
+        if (_fail >= 0) setRele(_fail);
+    }
+
 public:
     ThermostatGIST(String parameters) : IoTItem(parameters)
     {
@@ -39,113 +61,54 @@ public:
         jsonRead(parameters, "gist", _gist);
         jsonRead(parameters, "rele", _rele);
         jsonRead(parameters, "direction", _direction);
+        // в конфигурациях, сделанных до появления параметра, его нет: тогда реле при отказе выключается
+        jsonRead(parameters, F("fail"), _fail, false);
     }
 
     void doByInterval()
     {
-        // заданная температура
-        IoTItem *tmp = findIoTItem(_set_id);
-        if (tmp)
+        if (!enable) return;  // при выключении реле переведено в безопасное состояние, дальше им может управлять сценарий
+        float sp, t;
+        if (_rele == "" || !itemNumber(_set_id, sp))
         {
-            interim = tmp->getValue();
-            sp = ::atof(interim.c_str());
-        }
-        // термометр
-        tmp = findIoTItem(_term_id);
-        if (tmp)
-        {
-            interim = tmp->getValue();
-            pv = ::atof(interim.c_str());
-        }
-        if (sp && _rele != "")
-        {
-            if (pv > -40 && pv < 120 && pv)
-            {
-                if (enable)
-                {
-                    setValue(F("штатный режим"));
-                }
-                // работаем по основному датчику
-                if (pv >= sp + _gist && enable)
-                {
-                    setRele(_direction ? 0 : 1);
-                }
-                if (pv <= sp - _gist && enable)
-                {
-                    setRele(_direction ? 1 : 0);
-                }
-            }
-            else
-            {
-                // резервный термометр
-                if (_term_rezerv_id != "")
-                {
-                    tmp = findIoTItem(_term_rezerv_id);
-                    if (tmp)
-                    {
-                        interim = tmp->getValue();
-                        pv2 = ::atof(interim.c_str());
-                    }
-                    // работаем по резервному датчику
-                    if (pv2 > -40 && pv2 < 120 && pv2)
-                    {
-                        if (enable)
-                        {
-                            setValue(F("резервный датчик"));
-                        }
-                        if (pv2 >= sp + _gist && enable)
-                        {
-                            setRele(_direction ? 0 : 1);
-                        }
-                        if (pv2 <= sp - _gist && enable)
-                        {
-                            setRele(_direction ? 1 : 0);
-                        }
-                    }
-                    else
-                    {
-                        if (enable)
-                        {
-                            setValue(F("ошибка резервного датчика"));
-                        }
-                    }
-                }
-                else
-                {
-                    if (enable)
-                    {
-                        setValue(F("ошибка датчика температуры"));
-                    }
-                }
-            }
-        }
-        else
-        {
-            // если не заполнены настройки термостата
             setValue(F("ошибка настройки термостата"));
+            safeRele();
+            return;
         }
-
-        pv_last = pv;
+        bool ok = itemNumber(_term_id, t) && tempOk(t);
+        bool rezerv = false;
+        if (!ok && _term_rezerv_id != "")
+        {
+            ok = itemNumber(_term_rezerv_id, t) && tempOk(t);
+            rezerv = true;
+        }
+        if (!ok)
+        {
+            setValue(rezerv ? F("ошибка резервного датчика") : F("ошибка датчика температуры"));
+            if (!_failed) SerialPrint("E", F("ThermostatGIST"), F("нет показаний датчика, реле переведено в безопасное состояние"), _id);
+            _failed = true;
+            safeRele();
+            return;
+        }
+        _failed = false;
+        setValue(rezerv ? F("резервный датчик") : F("штатный режим"));
+        if (t >= sp + _gist) setRele(_direction ? 0 : 1);
+        if (t <= sp - _gist) setRele(_direction ? 1 : 0);
     }
 
     IoTValue execute(String command, std::vector<IoTValue> &param)
     {
-        if (param.size() == 1)
+        if (command == "enable" && param.size() == 1)
         {
-            if (command == "enable")
+            enable = param[0].valD;
+            if (enable)
             {
-                if (param.size())
-                {
-                    enable = param[0].valD;
-                    if (enable)
-                    {
-                        setValue(F("включен"));
-                    }
-                    else
-                    {
-                        setValue(F("выключен"));
-                    }
-                }
+                setValue(F("включен"));
+            }
+            else
+            {
+                setValue(F("выключен"));
+                safeRele();
             }
         }
         return {};
@@ -154,46 +117,52 @@ public:
     ~ThermostatGIST() {};
 };
 
-GyverPID *regulator = nullptr;
-GyverPID *instanceregulator(float _KP, float _KI, float _KD, int interval, boolean setDirection, int setLimitsMIN, int setLimitsMAX)
-{
-    if (!regulator)
-    {                                                      // Если библиотека ранее инициализировалась, то просто вернем указатель
-                                                           // Инициализируем библиотеку
-        regulator = new GyverPID(_KP, _KI, _KD, interval); // коэф. П, коэф. И, коэф. Д, период дискретизации dt (с)
-        regulator->setDirection(setDirection);             // направление регулирования (NORMAL/REVERSE). ПО УМОЛЧАНИЮ СТОИТ NORMAL
-        regulator->setLimits(setLimitsMIN, setLimitsMAX);  // пределы. ПО УМОЛЧАНИЮ СТОЯТ 0 И 100
-        SerialPrint("i", F("ThermostatPID"), " _KP:" + String(_KP) + " _KI:" + String(_KI) + " _KD:" + String(_KD) + F(" interval:") + String(interval) + F(" _setLimitsMIN:") + String(setLimitsMIN) + F(" _setLimitsMAX:") + String(setLimitsMAX) + F(" Direction:") + String(setDirection));
-        // GyverPID regulator(_KP, _KI, _KD, interval);
-    }
-    return regulator;
-}
-
 class ThermostatPID : public IoTItem
 {
 private:
     String _set_id;  // заданная температура
     String _term_id; // термометр
-    boolean _setDirection;
-
-    float _int, _KP, _KI, _KD,
-        sp, pv,
-        pv_last = 0, // предыдущая температура
-        ierr = 0,    // интегральная погрешность
-        dt = 0;      // время между измерениями
     String _rele;    // реле
-    String interim;
+    boolean _setDirection = false;
+    float _KP = 0, _KI = 0, _KD = 0;
     int enable = 1;
-    int interval, _setLimitsMIN, _setLimitsMAX;
-    IoTItem *tmp;
-    int releState = 0;
+    int interval = 0, _setLimitsMIN = 0, _setLimitsMAX = 100;
+    int releState = -1;        // -1 - реле ещё не управлялось: первая же проверка отдаст ему команду
+    bool _inputOk = false;     // уставка и датчик исправны, выход регулятора можно использовать
+    bool _failed = false;      // об отказе пишем в журнал один раз
+    GyverPID *_reg = nullptr;  // у каждого термостата свой регулятор
+    unsigned long prevMillis;
+
+    GyverPID *reg()
+    {
+        if (!_reg)
+        {
+            _reg = new GyverPID(_KP, _KI, _KD, interval); // коэф. П, коэф. И, коэф. Д, период дискретизации dt (с)
+            _reg->setDirection(_setDirection);             // направление регулирования (NORMAL/REVERSE)
+            _reg->setLimits(_setLimitsMIN, _setLimitsMAX); // пределы
+            SerialPrint("i", F("ThermostatPID"), " _KP:" + String(_KP) + " _KI:" + String(_KI) + " _KD:" + String(_KD) + F(" interval:") + String(interval) + F(" _setLimitsMIN:") + String(_setLimitsMIN) + F(" _setLimitsMAX:") + String(_setLimitsMAX) + F(" Direction:") + String(_setDirection), _id);
+        }
+        return _reg;
+    }
+
+    void resetReg()
+    {
+        delete _reg;
+        _reg = nullptr;
+    }
+
+    void setRele(int state)
+    {
+        releState = state;
+        IoTItem *rele = findIoTItem(_rele);
+        if (rele) rele->setValue(state ? "1" : "0", true);
+    }
 
 public:
     ThermostatPID(String parameters) : IoTItem(parameters)
     {
         jsonRead(parameters, "set_id", _set_id);
         jsonRead(parameters, "term_id", _term_id);
-        jsonRead(parameters, "int", _int);
         jsonRead(parameters, "KP", _KP);
         jsonRead(parameters, "KI", _KI);
         jsonRead(parameters, "KD", _KD);
@@ -204,213 +173,116 @@ public:
         jsonRead(parameters, F("setDirection"), _setDirection);
         jsonRead(parameters, F("setLimitsMIN"), _setLimitsMIN);
         jsonRead(parameters, F("setLimitsMAX"), _setLimitsMAX);
-
-        // в процессе работы можно менять коэффициенты
-        // instanceregulator(_KP, _KI, _KD, interval)->Kp = _KP;
-        // instanceregulator(_KP, _KI, _KD, interval)->Ki = _KI;
-        // instanceregulator(_KP, _KI, _KD, interval)->Kd = _KD;
+        prevMillis = millis();
     }
 
 protected:
-    //===============================================================
-    // Вычисляем температуру контура отпления, коэффициенты ПИД регулятора
-    //===============================================================
-    /*
-    float pid(float sp, float pv, float pv_last, float &ierr, float dt)
+    void doByInterval()
     {
-        float Kc = _KP;   // K / %Heater 5
-        float tauI = _KI; // sec 50
-        float tauD = _KD; // sec 1
-        // ПИД коэффициенты
-        float KP = Kc; // 5
-        if (tauI == 0)
+        float sp, pv;
+        _inputOk = enable && itemNumber(_set_id, sp) && itemNumber(_term_id, pv) && tempOk(pv);
+        if (!_inputOk)
         {
-            tauI = 50;
-        }
-        float KI = Kc / tauI; // 0.1
-        float KD = Kc * tauD; // 5
-        // верхняя и нижняя границы уровня нагрева
-        float ophi = 100;
-        float oplo = 0;
-        // вычислить ошибку
-        float error = sp - pv; // 0
-        // calculate the integral error
-        ierr = ierr + KI * error * dt; // 0
-        // вычислить производную измерения
-        float dpv = (pv - pv_last) / dt; // 0
-        // рассчитать выход ПИД регулятора
-        float P = KP * error; // пропорциональная составляющая
-        float I = ierr;       // интегральная составляющая
-        float D = -KD * dpv;  // дифференциальная составляющая
-        float op = P + I + D;
-        // защита от сброса
-        if ((op < oplo) || (op > ophi))
-        {
-            I = I - KI * error * dt;
-            // выход регулятора, он же уставка для ID-1 (температура теплоносителя контура СО котла)
-            op = constrain(op, oplo, ophi);
-        }
-        ierr = I;
-        return op;
-    }
-*/
-    void
-    doByInterval()
-    {
-        // заданная температура
-        IoTItem *tmp = findIoTItem(_set_id);
-        if (tmp)
-        {
-            interim = tmp->getValue();
-            sp = ::atof(interim.c_str());
-        }
-        // термометр
-        tmp = findIoTItem(_term_id);
-        if (tmp)
-        {
-            interim = tmp->getValue();
-            pv = ::atof(interim.c_str());
-        }
-        if (enable)
-        {
-            // regEvent(pid(sp, pv, pv_last, ierr, _int), "ThermostatPID", false, true);
-            // instanceregulator(_KP, _KI, _KD, interval,_setDirection,_setLimitsMIN,_setLimitsMAX)->setDirection(_setDirection);             // направление регулирования (NORMAL/REVERSE). ПО УМОЛЧАНИЮ СТОИТ NORMAL
-            // instanceregulator(_KP, _KI, _KD, interval,_setDirection,_setLimitsMIN,_setLimitsMAX)->setLimits(_setLimitsMIN, _setLimitsMAX); // пределы. ПО УМОЛЧАНИЮ СТОЯТ 0 И 100
-            // instanceregulator(_KP, _KI, _KD, interval)->setMode(1);
-            instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX)->setpoint = sp;
-            instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX)->input = pv;
-            value.valD = instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX)->getResult();
-            SerialPrint("i", F("ThermostatPID"), " _KP:" + String(_KP) + " _KI:" + String(_KI) + " _KD:" + String(_KD) + F(" interval:") + String(interval) + F(" _setLimitsMIN:") + String(_setLimitsMIN) + F(" _setLimitsMAX:") + String(_setLimitsMAX) + F(" Direction:") + String(_setDirection));
-            SerialPrint("i", F("ThermostatPID"), String(F("setpoint: ")) + String(sp) + " input: " + String(pv));
-            regEvent(value.valD, F("ThermostatPID"), false, true);
-        }
-        else
-        {
+            // Отказ датчика: -127 дал бы полную мощность, а nan навсегда испортил бы интегральную сумму
+            if (enable && !_failed) SerialPrint("E", F("ThermostatPID"), F("нет показаний датчика или уставки, нагрев выключен"), _id);
+            _failed = enable;
+            resetReg();
             value.valD = 0;
             regEvent(value.valD, F("ThermostatPID"), false, true);
+            return;
         }
-        pv_last = pv;
+        _failed = false;
+        GyverPID *r = reg();
+        r->setpoint = sp;
+        r->input = pv;
+        float out = r->getResult();
+        if (isnan(out) || isinf(out))
+        {
+            resetReg();
+            out = 0;
+        }
+        value.valD = out;
+        if (serialPrintWanted("i")) SerialPrint("i", F("ThermostatPID"), String(F("setpoint: ")) + String(sp) + " input: " + String(pv) + " output: " + String(out), _id);
+        regEvent(value.valD, F("ThermostatPID"), false, true);
     }
-
-    // временное решение
-    unsigned long currentMillis;
-    unsigned long prevMillis;
-    unsigned long difference;
 
     void loop()
     {
         if (enableDoByInt)
         {
-            currentMillis = millis();
-            difference = currentMillis - prevMillis;
+            unsigned long difference = millis() - prevMillis;
 
-            if (_rele != "" && enable && value.valD * interval / 100 > difference / 1000 && releState == 0)
+            if (_rele != "")
             {
-                releState = 1;
-                tmp = findIoTItem(_rele);
-                if (tmp)
-                    tmp->setValue("1", true);
-            }
-            if (_rele != "" && enable && value.valD * interval / 100 < difference / 1000 && releState == 1)
-            {
-                releState = 0;
-                tmp = findIoTItem(_rele);
-                if (tmp)
-                    tmp->setValue("0", true);
+                float duty = isnan(value.valD) ? 0 : value.valD;
+                bool work = enable && _inputOk;
+                if (work && duty * interval / 100 > difference / 1000 && releState != 1)
+                    setRele(1);
+                else if ((!work || duty * interval / 100 < difference / 1000) && releState != 0)
+                    setRele(0);
             }
 
-            if (difference >= interval * 1000)
+            // пока нет показаний, проверяем их чаще: реле в это время выключено, и ждать целый период незачем
+            unsigned long period = (unsigned long)interval * 1000;
+            if (!_inputOk && period > 5000) period = 5000;
+            if (difference >= period)
             {
                 prevMillis = millis();
                 this->doByInterval();
             }
         }
     }
+
+public:
     IoTValue execute(String command, std::vector<IoTValue> &param)
     {
         if (param.size() == 1)
         {
             if (command == "enable")
             {
-                if (param.size())
+                enable = param[0].valD;
+                if (enable == 0)
                 {
-                    enable = param[0].valD;
-                    if (enable == 0)
-                    {
-                        delete regulator;
-                        regulator = nullptr;
-                        //    instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX);
-                    }
+                    resetReg();
+                    _inputOk = false;  // реле выключится в loop(), дальше им может управлять сценарий
                 }
             }
             if (command == "setLimitsMIN")
             {
-                if (param.size())
-                {
-                    _setLimitsMIN = param[0].valD;
-                    //    delete regulator;
-                    //    regulator = nullptr;
-                    //    instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX);
-                }
+                _setLimitsMIN = param[0].valD;
+                if (_reg) _reg->setLimits(_setLimitsMIN, _setLimitsMAX);
             }
             if (command == "setLimitsMAX")
             {
-                if (param.size())
-                {
-                    _setLimitsMAX = param[0].valD;
-                    //    delete regulator;
-                    //    regulator = nullptr;
-                    //    instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX);
-                }
+                _setLimitsMAX = param[0].valD;
+                if (_reg) _reg->setLimits(_setLimitsMIN, _setLimitsMAX);
             }
             if (command == "KP")
             {
-                if (param.size())
-                {
-                    _KP = param[0].valD;
-                    delete regulator;
-                    regulator = nullptr;
-                    instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX);
-                }
+                _KP = param[0].valD;
+                resetReg();
             }
             if (command == "KI")
             {
-                if (param.size())
-                {
-                    _KI = param[0].valD;
-                    delete regulator;
-                    regulator = nullptr;
-                    instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX);
-                }
+                _KI = param[0].valD;
+                resetReg();
             }
             if (command == "KD")
             {
-                if (param.size())
-                {
-                    _KD = param[0].valD;
-                    delete regulator;
-                    regulator = nullptr;
-                    instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX);
-                }
+                _KD = param[0].valD;
+                resetReg();
             }
-
             if (command == "setDirection")
             {
-                if (param.size())
-                {
-                    _setDirection = param[0].valD;
-                    delete regulator;
-                    regulator = nullptr;
-                    instanceregulator(_KP, _KI, _KD, interval, _setDirection, _setLimitsMIN, _setLimitsMAX);
-                }
+                _setDirection = param[0].valD;
+                resetReg();
             }
         }
         return {};
     }
     ~ThermostatPID()
     {
-        delete regulator;
-        regulator = nullptr;
+        resetReg();
     };
 };
 
@@ -454,14 +326,7 @@ protected:
 
     void doByInterval()
     {
-        //  уличный термометр
-        IoTItem *tmp = findIoTItem(_outside_id);
-        if (tmp)
-        {
-            interim = tmp->getValue();
-            outside_temp = ::atof(interim.c_str());
-        }
-        if (_iv_k && outside_temp)
+        if (_iv_k && itemNumber(_outside_id, outside_temp) && tempOk(outside_temp))
         {
 
             value.valD = curve(_iv_k, outside_temp);
@@ -517,28 +382,8 @@ protected:
 
     void doByInterval()
     {
-        // заданная температура
-        IoTItem *tmp = findIoTItem(_set_id);
-        if (tmp)
-        {
-            interim = tmp->getValue();
-            sp = ::atof(interim.c_str());
-        }
-        // термометр
-        tmp = findIoTItem(_term_id);
-        if (tmp)
-        {
-            interim = tmp->getValue();
-            pv = ::atof(interim.c_str());
-        }
-        //  уличный термометр
-        tmp = findIoTItem(_outside_id);
-        if (tmp)
-        {
-            interim = tmp->getValue();
-            outside_temp = ::atof(interim.c_str());
-        }
-        if (sp && pv && _iv_k && outside_temp)
+        // 0 °C на улице или в помещении - обычное значение, отказом считаем только отсутствие показаний
+        if (_iv_k && itemNumber(_set_id, sp) && itemNumber(_term_id, pv) && tempOk(pv) && itemNumber(_outside_id, outside_temp) && tempOk(outside_temp))
         {
             value.valD = curve2(sp, pv, _iv_k, outside_temp);
             regEvent(value.valD, F("ThermostatETK2"));

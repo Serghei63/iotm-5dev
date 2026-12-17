@@ -121,6 +121,8 @@ String loopStatMinute() {
 
 String loopStatMax() { return statText(totalMax, totalName); }
 
+uint32_t heapStatMinValue() { return heapMin; }
+
 String heapStatMin() {
     String text = prettyBytes(heapMin);
     text += F(" (");

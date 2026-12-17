@@ -249,6 +249,8 @@ void IoTItem::setInterval(long interval) {
     if (interval == 0) enableDoByInt = false;           // выключаем использование периодического выполнения в модуле
     else {
         enableDoByInt = true;
+        if (interval > 2000000L) interval = 2000000L;     // около 23 суток: больше в миллисекундах не помещается в long
+        if (interval < -2000000000L) interval = -2000000000L;
         if (interval > 0) _interval = interval * 1000;    // если int положителен, то считаем, что получены секунды
         else if (interval < 0) _interval = interval * -1;      // если int отрицательный, то миллисекунды
     }
@@ -374,9 +376,27 @@ IoTItem* createItemFromNet(const String& itemId, const String& value, int interv
     return createItemFromNet(jsonStr);
 }
 
+// Элементы с других устройств без интервала живут, пока не сменится конфигурация. Если в MQTT много устройств,
+// их число росло бы без предела, а памяти у платы около 40 КБ
+#define NET_ITEMS_MAX 60
+
 // создаем временную копию элемента из сети на основе события
 IoTItem* createItemFromNet(const String& msgFromNet) {
     IoTItem* tmpp = new IoTItem(msgFromNet);
+    if (!tmpp->getInterval()) {
+        size_t lasting = 0;  // элементы с других устройств, которые сами не удаляются
+        for (auto item : IoTItems)
+            if (!item->iAmLocal && item->getIntFromNet() < -1) lasting++;
+        if (lasting >= NET_ITEMS_MAX) {
+            static unsigned long loggedAt = 0;
+            if (!loggedAt || millis() - loggedAt > 600000UL) {
+                loggedAt = millis() | 1;
+                SerialPrint("E", F("Net"), String(F("слишком много элементов с других устройств (")) + lasting + F("), новые не принимаются: ") + tmpp->getID());
+            }
+            delete tmpp;
+            return nullptr;
+        }
+    }
 
     //Serial.println("vvvvvvvvvvv " + msgFromNet + " " + (String)tmpp->getInterval());
 
@@ -396,9 +416,13 @@ void analyzeMsgFromNet(const String& msg, String altId) {
         long interval = 0;
         jsonRead(msg, F("int"), interval, false);
 
-        itemExist->setInterval(interval);                      // устанавливаем такой же интервал как на источнике события
+        // Свой элемент с тем же именем получает только значение. Интервал с другой платы остановил бы опрос своего
+        // датчика (у переменных он 0), а срок доверия удалил бы или объявил устаревшим свой элемент
+        if (!itemExist->iAmLocal) {
+            itemExist->setInterval(interval);                      // устанавливаем такой же интервал как на источнике события
+            if (interval) itemExist->setIntFromNet(interval + 5);  // если пришедший интервал =0, значит не нужно контролировать доверие, иначе даем фору в 5 сек
+        }
         itemExist->setValue(valAsStr, false);                  // только регистрируем изменения в интерфейсе без создания цикла сетевых событий
-        if (interval) itemExist->setIntFromNet(interval + 5);  // если пришедший интервал =0, значит не нужно контролировать доверие, иначе даем фору в 5 сек
         generateEvent(itemExist->getIDHash(), valAsStr);
     } else {
         // временно зафиксируем данные в базе, если локально элемент отсутствует
