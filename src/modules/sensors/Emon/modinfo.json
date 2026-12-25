@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -14,7 +14,12 @@
             "pin_I": 34,
             "calib_I": 111.1,
             "plus": 0,
-            "multiply": 1
+            "multiply": 1,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }
         },
         {
             "global": 0,
@@ -29,7 +34,12 @@
             "pin_U": 35,
             "calib_U": 223.1,
             "plus": 0,
-            "multiply": 1
+            "multiply": 1,
+            "order": 2,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }
         }
     ],
     "about": {

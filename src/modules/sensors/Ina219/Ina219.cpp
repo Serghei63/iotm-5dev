@@ -1,11 +1,3 @@
-/******************************************************************
-  Used GyverINA Current Sensor
-  Support for INA219 INA226
-  https://github.com/GyverLibs/GyverINA
-
-  adapted for version 4dev @Mit4bmw
- ******************************************************************/
-
 #include "Global.h"
 #include "classes/IoTItem.h"
 

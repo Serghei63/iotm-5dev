@@ -9,6 +9,7 @@
 #include "DebugTrace.h"
 #if defined(ESP32)
 #include <esp_task_wdt.h>
+#include <WiFi.h>
 #endif
 #if defined(esp32s2_4mb) || defined(esp32s3_16mb)
 #include <USB.h>
@@ -17,8 +18,6 @@
 IoTScenario iotScen;  // объект управления сценарием
 
 String volStrForSave = "";
-// unsigned long currentMillis; // это сдесь лишнее
-// unsigned long prevMillis;
 
 void elementsLoop() {
     // передаем управление каждому элементу конфигурации для выполнения своих функций
@@ -27,7 +26,6 @@ void elementsLoop() {
         (*it)->loop();
         loopStatPart(*it);
         if (benchTaskItem) benchTaskItem->postTaskFunction((*it)->getID());
-        // if ((*it)->iAmDead) {
         if (!((*it)->iAmLocal) && (*it)->getIntFromNet() == -1) {
             delete *it;
             IoTItems.erase(it);
@@ -56,7 +54,7 @@ void elementsLoop() {
 #define COUNTER_ERRORMARKER 4       // количество шагов счетчика
 #define STEPPER_ERRORMARKER 100000  // размер шага счетчика интервала доверия выполнения блока кода мкс
 
-#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb)
+#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb) || defined(esp32s3_n16r8) || defined(esp32_wrover_n16r8)
 
 static int IRAM_ATTR initErrorMarkerId = 0;  // ИД маркера
 static int IRAM_ATTR errorMarkerId = 0;
@@ -75,14 +73,14 @@ void IRAM_ATTR onTimer() {
 #endif
 
 void initErrorMarker(int id) {
-#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb)
+#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb) || defined(esp32s3_n16r8) || defined(esp32_wrover_n16r8)
     initErrorMarkerId = id;
     errorMarkerCounter = 0;
 #endif
 }
 
 void stopErrorMarker(int id) {
-#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb)
+#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb) || defined(esp32s3_n16r8) || defined(esp32_wrover_n16r8)
     errorMarkerCounter = -1;
     if (errorMarkerId)
         SerialPrint("I", "WARNING!", "A lazy (freezing loop more than " + (String)(COUNTER_ERRORMARKER * STEPPER_ERRORMARKER / 1000) + " ms) section has been found! With ID=" + (String)errorMarkerId);
@@ -95,12 +93,11 @@ void setup() {
 #if defined(esp32s2_4mb) || defined(esp32s3_16mb)
     USB.begin();
 #endif
-#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb)
+#if defined(esp32_4mb) || defined(esp32_4mb3f) || defined(esp32_16mb) || defined(esp32cam_4mb) || defined(esp32s3_n16r8) || defined(esp32_wrover_n16r8)
     My_timer = timerBegin(0, 80, true);
     timerAttachInterrupt(My_timer, &onTimer, true);
     timerAlarmWrite(My_timer, STEPPER_ERRORMARKER, true);
     timerAlarmEnable(My_timer);
-    // timerAlarmDisable(My_timer);
 
     initErrorMarker(SETUPBASE_ERRORMARKER);
 #endif
@@ -109,8 +106,8 @@ void setup() {
     Serial.flush();
     //----------- Отладка EXCEPTION (функции с заглушками для отключения) ---------
 #if defined(RESTART_DEBUG_INFO)  
-    //Привязка коллбэк функции для вызова при перезагрузке
-    esp_register_shutdown_handler(debugUpdate);
+    // Привязка коллбэк функции для вызова при перезагрузке (отключено, чтобы штатный ESP.restart() не писался как Panic)
+    // esp_register_shutdown_handler(debugUpdate);
 #endif // RESTART_DEBUG_INFO
     safeStartInit();
     // Печать или оправка отладочной информации
@@ -118,9 +115,6 @@ void setup() {
     startWatchDog();
     Serial.println();
     Serial.println(F("--------------started----------------"));
-
-    // создание экземпляров классов
-    // myNotAsyncActions = new NotAsync(do_LAST);
 
     // инициализация файловой системы
     fileSystemInit();
@@ -151,7 +145,6 @@ void setup() {
     jsonRead(settingsFlashJson, "pinSDA", pinSDA, false);
     jsonRead(settingsFlashJson, "i2cFreq", i2cFreq, false);
     jsonRead(settingsFlashJson, "i2c", i2c, false);
-    //jsonWriteStr_(ssidListHeapJson, "0", "Scaning...");
     if (i2c != 0) {
 #ifdef ESP32
         Wire.end();
@@ -163,7 +156,6 @@ void setup() {
         SerialPrint("i", "i2c", F("i2c pins overriding done"));
     }
     // настраиваем микроконтроллер
-    // после нескольких сбоев подряд запускаемся без конфигурации и сценария, чтобы до платы можно было добраться
     if (safeStartActive()) jsonWriteInt(errorsHeapJson, F("safe"), 1);
     else configure("/config.json");
 
@@ -173,9 +165,8 @@ void setup() {
 
     // подготавливаем сценарии
     if (!safeStartActive()) iotScen.loadScenario("/scenario.txt");
-    // создаем событие завершения инициализации основных моментов для возможности выполнения блока кода при загрузке
+    // создаем событие завершения инициализации основных моментов
     createItemFromNet("onInit", "1", 1);
-//    elementsLoop(); //Для работы MQTT Брокера перенес ниже, иначе брокер падает если вызван до routerConnect();
 
     stopErrorMarker(SETUPSCEN_ERRORMARKER);
 
@@ -189,6 +180,12 @@ void setup() {
 #else
     WiFiUtilsItit();
 #endif
+
+#if defined(ESP32)
+    WiFi.setSleep(false);
+    WiFi.setTxPower(WIFI_POWER_15dBm);
+#endif
+
 // инициализация асинхронного веб сервера и веб сокетов
 #ifdef ASYNC_WEB_SERVER
     asyncWebServerInit();
@@ -206,10 +203,6 @@ void setup() {
 #endif
 
     stopErrorMarker(SETUPINET_ERRORMARKER);
-
-    // bool postMsgTelegram;
-    // if (!jsonRead(settingsFlashJson, "debugTraceMsgTlgrm", postMsgTelegram, false)) postMsgTelegram = 1;
-    // sendDebugTraceAndFreeMemory(postMsgTelegram);
     
     initErrorMarker(SETUPLAST_ERRORMARKER);
 
@@ -217,55 +210,55 @@ void setup() {
     // NTP
     ntpInit();
 
-    // инициализация задач переодического выполнения
+    // инициализация задач периодического выполнения
     periodicTasksInit();
 
 #if !defined(WIFI_ASYNC) && !defined(WIFI_BACKGROUND)
-    // Перенесли после получения IP, так как теперь работа WiFi асинхронная
-    // запуск работы udp
     addThisDeviceToList();
     #ifdef UDP_ENABLED
     udpListningInit();
     udpBroadcastInit();
     #endif
 #endif    
-    // создаем событие завершения конфигурирования для возможности выполнения блока кода при загрузке
+    // создаем событие завершения конфигурирования
 #ifndef WIFI_BACKGROUND
     createItemFromNet("onStart", "1", 1);
 #endif
 
     stInit();
 
+#if defined(ESP32) && (defined(BOARD_HAS_PSRAM) || defined(esp32s3_n16r8) || defined(esp32_wrover_n16r8) || defined(esp32cam_4mb))
+    if (psramFound()) {
+        Serial.println(F("PSRAM найдена!"));
+        Serial.printf("Общий размер PSRAM: %u байт (%.2f MB)\n", ESP.getPsramSize(), ESP.getPsramSize() / (1024.0 * 1024.0));
+        Serial.printf("Свободно PSRAM: %u байт\n", ESP.getFreePsram());
+    } else {
+        Serial.println(F("PSRAM не найдена!"));
+    }
+#endif
+
     // настраиваем секундные обслуживания системы
     ts.add(
         TIMES, 1000, [&](void *) {
-            // сброс WDT
 #if defined(ESP32)
-            //SerialPrint("i", "Task", "reset wdt");
-             #if !defined(esp32c6_4mb) && !defined(esp32c6_8mb) //TODO esp32-c6 переписать esp_task_wdt_init
+            #if !defined(esp32c6_4mb) && !defined(esp32c6_8mb)
             esp_task_wdt_reset();
             #endif
 #endif
-            // сохраняем значения IoTItems в файл, если были изменения (установлены маркеры на сохранение)
+            // сохраняем значения IoTItems в файл, если были изменения
             saveValuesByTimer();
 
             // проверяем все элементы на тухлость
             for (std::list<IoTItem *>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
                 (*it)->checkIntFromNet();
-
-                // Serial.printf("[ITEM] size: %d, id: %s, int: %d, intnet: %d\n", sizeof(**it), (*it)->getID(), (*it)->getInterval(), (*it)->getIntFromNet());
             }
         },
         nullptr, true);
 
 #ifdef STANDARD_WEB_SOCKETS
     // проверяем, что клиенты WS на связи, и закрываем соединения с пропавшими
-    ts.add(PiWS, 3000, [&](void*) { wsCheckClients(); }, nullptr, true);
+    ts.add(PiWS, 15000, [&](void*) { wsCheckClients(); }, nullptr, true);
 #endif
-
-    // test
-    //Serial.println("-------test start--------");
-    //Serial.println("--------test end---------");
 
     stopErrorMarker(SETUPLAST_ERRORMARKER);
 }
@@ -273,10 +266,8 @@ void setup() {
 void loop() {
 #if defined(WIFI_ASYNC)
     static bool udpFirstFlag = true;
-    // Перенесли после получения IP, так как теперь работа WiFi асинхронная
     if (isNetworkActive() && udpFirstFlag) {
         udpFirstFlag = false;
-        // запуск работы udp
         addThisDeviceToList();
         #ifdef UDP_ENABLED
         udpListningInit();
@@ -285,16 +276,11 @@ void loop() {
     }
 #endif    
 
-#ifdef LOOP_DEBUG
-    unsigned long st = millis();
-#endif
     safeStartLoop();
     loopStatBegin();
 #ifdef WIFI_BACKGROUND
     wifiLoop();
     loopStatPart(F("Wi-Fi"));
-    // onStart, как и раньше, наступает после первой попытки подключения: в сценарии по нему могут
-    // отправлять сообщение. Но дольше WIFI_START_WAIT_MS его не задерживаем
     static bool started = false;
     if (!started && (wifiFirstResult() || millis() > WIFI_START_WAIT_MS)) {
         started = true;
@@ -325,6 +311,8 @@ void loop() {
     standWebSocket.loop();
     wsSendLoop();
     loopStatPart(F("веб-сокет"));
+
+   // ==============
     reconfigureIfAsked();
     loopStatPart(F("новая конфигурация"));
     stopErrorMarker(SOCKETS_ERRORMARKER);

@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -18,7 +18,13 @@
             "txPin": 12,
             "int": 15,
             "range": 5000,
-            "ABC": 1
+            "ABC": 1,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3],
+                "range": [5000, 2000]
+            }
         },
         {
             "global": 0,
@@ -35,7 +41,12 @@
             "warmUp": 120,
             "pin": 15,
             "maxRetriesNotAvailable": 10,
-            "int": 300
+            "int": 300,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3]
+            }
         },
         {
             "global": 0,
@@ -51,7 +62,12 @@
             "round": 1,
             "rxPin": 13,
             "txPin": 12,
-            "int": 30
+            "int": 30,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3]
+            }
         }
     ],
     "about": {

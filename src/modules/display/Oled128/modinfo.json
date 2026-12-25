@@ -1,5 +1,5 @@
 {
-    "menuSection": "screens",
+    "menuSection": "Экраны",
     "configItem": [
         {
             "name": "OLED экран 128*64",

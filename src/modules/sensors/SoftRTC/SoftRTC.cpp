@@ -391,7 +391,6 @@ public:
         }
         else if (syncStatus == SoftRTC_SYNC_STATUS_NOT_SET)
         {
-            saveValuesNow();  // чтобы чтение с флешки не затёрло несохранённые значения
             valuesFlashJson = readFile(F("values.json"), 4096);
             valuesFlashJson.replace("\r\n", "");
             String valAsStr = "";
@@ -499,7 +498,6 @@ public:
             if (newTimeZone != _timezone)
             {
                 jsonWriteInt_(settingsFlashJson, F("timezone"), isDST ? _summerTime : _winterTime);
-                sysConfigRefresh();
                 syncSettingsFlashJson();
                 _timezone = newTimeZone;
 

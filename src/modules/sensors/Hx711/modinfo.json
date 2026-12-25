@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "name": "HX711 Cенсор весов",
@@ -16,7 +16,13 @@
             "round": 1,
             "data": 3,
             "clock": 2,
-            "chan": 2
+            "chan": 2,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2],
+                "chan": [0, 1, 2]
+            }
         }
     ],
     "about": {

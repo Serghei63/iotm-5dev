@@ -1,5 +1,5 @@
 {
-    "menuSection": "virtual_elments",
+    "menuSection": "Виртуальные элементы",
     "configItem": [
         {
             "global": 0,
@@ -33,7 +33,7 @@
             "btn-startUpdate": "Кнопка запуска процесса обновления из указанного URL"
         }
     },
-    "defActive": true,
+    "defActive": false,
     "usedLibs": {
         "esp32*": [],
         "esp82*": []

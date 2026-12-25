@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -48,7 +48,7 @@
             "Beta": "Beta термистора"
         }
     },
-    "defActive": true,
+    "defActive": false,
     "usedLibs": {
         "esp32*": [],
         "esp82*": []

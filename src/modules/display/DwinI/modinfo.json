@@ -1,5 +1,5 @@
 {
-    "menuSection": "screens",
+    "menuSection": "Экраны",
     "configItem": [
         {
             "name": "LCD Dwin экран",
@@ -12,33 +12,80 @@
             "tx": 17,
             "rx": 16,
             "line": 2,
-            "speed": 9600,
-            "btn-uploadUI": ""
+            "speed": 115200,
+            "debug": 1,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "line": [0, 1, 2],
+                "speed": [9600, 115200],
+                "debug": [0, 1]
+              }
         }
     ],
     "about": {
         "authorName": "Ilya Belyakov",
         "authorContact": "https://t.me/Biveraxe",
         "authorGit": "https://github.com/biveraxe",
-        "specialThanks": "",
+        "specialThanks": "@Threedreality",
         "moduleName": "DwinI",
-        "moduleVersion": "1.0",
+        "moduleVersion": "3.0",
         "usedRam": {
             "esp32_4mb": 15,
             "esp8266_4mb": 15
         },
-        "subTypes": [
+        "SubTypes": [
             "DwinI"
         ],
-        "title": "Экраны от компании Dwin",
-        "moduleDesc": "Позволяет выводить на графические экраны фирмы Dwin информацию от элементов конфигурации в автоматическом режиме. Отправляться будут события тех элементов, которые имеют суффикс в ИД с указанием адреса VP для записи значения, например ID_5000. Для вывода числа используется суффикс i, для дробных - f, для строк - s",
+        "title": "Экраны компании Dwin",
+        "moduleDesc": "Позволяет выводить на графические экраны фирмы Dwin информацию от элементов конфигурации, управлять видимостью трендов и выгружать буферы истории в определенные каналы.",
         "propInfo": {
             "tx": "TX пин",
             "rx": "RX пин",
             "speed": "Скорость UART",
-            "line": "Актуально только для ESP32: номер линии hardUART. =2 rx=16 tx=17, для SoftwarwSerial в ESP32 line = -1",
-            "btn-uploadUI": "Формирует автоматически графический интерфейс на базе конфигурации и выгружает в экран. Занимает продолжительное время! (в разработке)"
-        }
+            "line": "Актуально только для ESP32: номер линии hardUART (0, 1, 2)",
+            "debug": "Включить отладку в консоль Serial (0 - выкл, 1 - вкл)"
+        },
+        "funcInfo": [
+            {
+                "name": "setPage",
+                "descr": "Переключить страницу дисплея DWIN по её номеру",
+                "params": [
+                    "page (номер страницы)"
+                ]
+            },            
+            {
+                "name": "scr",
+                "descr": "Переключить страницу дисплея DWIN по её номеру",
+                "params": [
+                    "page (номер страницы)"
+                ]
+            },
+            {
+                "name": "writeRaw",
+                "descr": "Прямая запись 16-битного значения в VP или SP адрес RAM экрана",
+                "params": [
+                    "addr (VP/SP адрес)",
+                    "value (16-битное число)"
+                ]
+            },
+            {
+                "name": "addPoint",
+                "descr": "Добавление единичной точки в тренд графика DWIN",
+                "params": [
+                    "channel (номер канала графиков, 0..7)",
+                    "value (числовое значение точки)"
+                ]
+            },
+            {
+                "name": "drawHistoryToChannel",
+                "descr": "Выгрузка истории из RingBuffer в указанный канал дисплея DWIN",
+                "params": [
+                    "srcChannel (номер источника/буфера в RingBuffer)",
+                    "dstChannel (номер канала на дисплее DWIN)"
+                ]
+            }
+        ]
     },
     "defActive": false,
     "usedLibs": {

@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -12,7 +12,12 @@
             "descr": "Считыватель",
             "int": 0,
             "pinD0": 13,
-            "pinD1": 12
+            "pinD1": 12,
+            "order": 1,
+            "options": {
+                "global": [0, 1]
+            }
+            
         }
     ],
     "about": {

@@ -1,5 +1,5 @@
 {
-  "menuSection": "virtual_elments",
+  "menuSection": "Виртуальные элементы",
 
   "configItem": [
     {
@@ -53,7 +53,7 @@
     ]
   },
 
-  "defActive": true,
+  "defActive": false,
 
     "usedLibs": {
       "esp32*": [

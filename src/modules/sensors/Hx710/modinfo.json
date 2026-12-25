@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "name": "HX710 Cенсор давления",
@@ -15,7 +15,13 @@
             "round": 1,
             "data": 14,
             "clock": 15,
-            "gain": 128
+            "gain": 128,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2],
+                "gain": [32, 64, 128]
+            }
         }
     ],
     "about": {

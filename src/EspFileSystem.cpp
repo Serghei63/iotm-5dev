@@ -26,10 +26,6 @@ static bool readJsonFile(const String& name, size_t maxSize, String& text)
     return false;
 }
 
-// Значения, которые ещё не перенесены в valuesFlashJson. Раньше каждое показание датчика с needSave разбирало и
-// собирало весь файл значений заново, теперь это делается одним проходом перед записью
-static std::vector<std::pair<String, String>> unsavedValues;
-
 void globalVarsSync()
 {
     // Если файл не прочитался, остаются прежние значения: настройки в памяти - единственная верная копия
@@ -37,7 +33,6 @@ void globalVarsSync()
     if (readJsonFile(F("settings.json"), SETTINGS_MAX_SIZE, text)) settingsFlashJson = std::move(text);
     sysConfigRefresh();
 
-    unsavedValues.clear();  // перед чтением файла несохранённых значений нет: их записывает saveValuesNow()
     if (readJsonFile(F("values.json"), SETTINGS_MAX_SIZE, text)) valuesFlashJson = std::move(text);
     if (!valuesFlashJson.startsWith("{")) valuesFlashJson = "{}";
     valuesSavedHash = hashFNV1a(valuesFlashJson);
@@ -61,39 +56,8 @@ void syncSettingsFlashJson()
     writeFile(F("settings.json"), settingsFlashJson);
 }
 
-
-void storeValue(const String& key, const String& value)
-{
-    needSaveValues = true;
-    for (auto& v : unsavedValues) {
-        if (v.first == key) {
-            v.second = value;
-            return;
-        }
-    }
-    unsavedValues.emplace_back(key, value);
-}
-
-// если памяти не хватило, значения остаются в списке, и попытка повторится при следующем сохранении
-static bool applyUnsavedValues()
-{
-    if (unsavedValues.empty()) return true;
-    size_t extra = 0;
-    for (auto& v : unsavedValues) extra += v.first.length() + v.second.length() + 16;
-    bool ok = jsonUpdate(valuesFlashJson, [](JsonDocument& doc) {
-        if (!doc.is<JsonObject>()) doc.to<JsonObject>();
-        for (auto& v : unsavedValues) doc[v.first] = v.second;
-    }, extra);
-    if (ok) {
-        unsavedValues.clear();
-        unsavedValues.shrink_to_fit();
-    }
-    return ok;
-}
-
 void syncValuesFlashJson()
 {
-    if (!applyUnsavedValues()) return;
     // Элемент мог получить прежнее значение, или оно успело измениться и вернуться: записывать то же самое незачем
     uint32_t hash = hashFNV1a(valuesFlashJson);
     if (hash == valuesSavedHash) {
@@ -160,21 +124,6 @@ uint32_t ESP_getChipId(void)
 #endif
 }
 
-/*// устарела используем новую функцию ниже
-#if !defined(esp32s2_4mb) && !defined(esp32c3m_4mb) && !defined(esp32s3_16mb)
-//#ifndef esp32s2_4mb
-uint32_t ESP_getFlashChipId(void)
-{
-#ifdef ESP32
-    // Нет аналогичной (без доп.кода) функций в 32
-    // надо использовать другой id - варианты есть
-    return ESP_getChipId();
-#else
-    return ESP.getFlashChipId();
-#endif
-}
-#endif
-*/
 
 // https://github.com/espressif/arduino-esp32/issues/6945#issuecomment-1199900892
 // получение flash ch id из проекта esp easy

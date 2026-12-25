@@ -1,5 +1,5 @@
 {
-  "menuSection": "virtual_elments",
+  "menuSection": "Виртуальные элементы",
   "configItem": [
     {
       "global": 0,
@@ -10,12 +10,17 @@
       "widget": "chart2",
       "page": "Графики",
       "descr": "Температура",
-      "num": 1,
       "int": 5,
       "logid": "t",
       "daysSave": 5,
       "daysShow": 0,
-      "points": 300
+      "points": 300,
+      "order": 1,
+      "options": {
+          "global": [0, 1],
+          "daysSave": [0, 1, 2, 3, 4, 5],
+          "daysShow": [0, 1, 2, 3, 4, 5]
+        }
     },
     {
       "global": 0,
@@ -30,7 +35,13 @@
       "num": 1,
       "daysSave": 5,
       "daysShow": 0,
-      "points": 300
+      "points": 300,
+      "order": 1,
+      "options": {
+          "global": [0, 1],
+          "daysSave": [0, 1, 2, 3, 4, 5],
+          "daysShow": [0, 1, 2, 3, 4, 5]
+        }      
     }
   ],
   "about": {
@@ -54,7 +65,7 @@
       "daysShow": "Какое количество дней отображать на графике, в дополнение к текущему. 0 - за текущие сутки с ноля часов; 1 - вчерашние сутки и сегодняшние, и т.д."
     }
   },
-  "defActive": true,
+  "defActive": false,
   "usedLibs": {
     "esp32*": [],
     "esp82*": [],

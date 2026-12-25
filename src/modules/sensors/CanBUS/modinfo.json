@@ -1,0 +1,83 @@
+{
+    "menuSection": "Сенсоры",
+    "configItem": [
+        {
+            "global": 0,
+            "name": "CanMaster",
+            "type": "Reading",
+            "subtype": "canMaster",
+            "id": "can",
+            "widget": "anydataTmp",
+            "page": "CAN",
+            "descr": "CAN шина",
+            "int": 2,
+            "can_id": "0x036",
+            "ask_id": "0x037",
+            "addr": 0,
+            "debug": 1,
+            "options": {
+                "global": [0, 1],
+                "debug": [0, 1]
+            }
+
+        },
+                {
+            "global": 0,
+            "name": "CanSlave",
+            "type": "Reading",
+            "subtype": "canSlave",
+            "id": "cans",
+            "widget": "anydataTmp",
+            "page": "CAN slave",
+            "descr": "Чтение данных CAN",
+            "needSave": 0,
+            "int": 2,
+            "cans_id": "0x036",
+            "dlc" : 1,
+            "adr": 0,
+            "debug": 1,
+            "options": {
+                "global": [0, 1],
+                "debug": [0, 1],
+                "needSave": [0, 1]
+            }
+
+        }
+    ],
+    "about": {
+        "authorName": "Serghei Crasnicov",
+        "authorContact": "https://t.me/Serghei63",
+        "authorGit": "https://github.com/Serghei63",
+        "specialThanks": "Mit4bmw",
+        "moduleName": "CanBUS",
+        "moduleVersion": "0.0",
+        "usedRam": {
+            "esp32_4mb": 15,
+            "esp8266_4mb": 15
+        },
+        "subTypes": [
+            "canMaster",
+            "canSlave"
+        ],
+        "title": "CanBUS",
+        "moduleDesc": "Позволяет управлять оборудованием по протоколу CAN",
+        "propInfo": {
+            "debug": " 1 - включить вывод дебага , 0 - отключить дебаг",
+            "int": "Количество секунд между опросами датчика.",
+            "needSave": "1 — сохранить показания в энергонезависимую память, 0 — не сохранять",
+            "options": "Перечень элементов управления для выбора в выпадающем списке (для полей: needSave, global, round, debug)"
+        },
+        "funcInfo": [
+
+        ]
+    },
+    "defActive": false,
+    "usedLibs": {
+        "esp32*": [
+            "https://github.com/autowp/arduino-mcp2515"
+        ],
+        "esp82*": [
+            "https://github.com/autowp/arduino-mcp2515"
+        ]
+    }
+}

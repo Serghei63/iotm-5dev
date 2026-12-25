@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -13,7 +13,13 @@
             "int": 15,
             "DO": 12,
             "CS": 13,
-            "CLK": 14
+            "CLK": 14,
+            "round": 0,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3]
+            }
         }
     ],
     "about": {

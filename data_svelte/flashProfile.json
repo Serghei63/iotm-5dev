@@ -1,11 +1,11 @@
 {
     "projectProp": {
         "platformio": {
-            "default_envs": "esp8266_16mb"
+            "default_envs": "esp32s3_n16r8"
         }
     },
     "modules": {
-        "virtual_elments": [
+        "Виртуальные элементы": [
             {
                 "path": "src/modules/virtual/Benchmark",
                 "active": false
@@ -27,6 +27,10 @@
                 "active": false
             },
             {
+                "path": "src/modules/virtual/Loging",
+                "active": true
+            },
+            {
                 "path": "src/modules/virtual/Loging2",
                 "active": false
             },
@@ -35,15 +39,19 @@
                 "active": false
             },
             {
-                "path": "src/modules/virtual/Loging",
+                "path": "src/modules/virtual/LogingDaily",
                 "active": true
             },
             {
-                "path": "src/modules/virtual/LogingDaily",
+                "path": "src/modules/virtual/LogingHourly",
+                "active": true
+            },
+            {
+                "path": "src/modules/virtual/LogSd",
                 "active": false
             },
             {
-                "path": "src/modules/virtual/LogingHourly",
+                "path": "src/modules/virtual/LogTxt",
                 "active": false
             },
             {
@@ -59,12 +67,20 @@
                 "active": false
             },
             {
-                "path": "src/modules/virtual/SolarCalc",
+                "path": "src/modules/virtual/Pie",
                 "active": false
             },
             {
                 "path": "src/modules/virtual/Runtime",
                 "active": true
+            },
+            {
+                "path": "src/modules/virtual/SDLoging",
+                "active": false
+            },
+            {
+                "path": "src/modules/virtual/SolarCalc",
+                "active": false
             },
             {
                 "path": "src/modules/virtual/Timer",
@@ -87,7 +103,7 @@
                 "active": false
             }
         ],
-        "sensors": [
+        "Сенсоры": [
             {
                 "path": "src/modules/sensors/A02Distance",
                 "active": false
@@ -102,6 +118,14 @@
             },
             {
                 "path": "src/modules/sensors/AhtXX",
+                "active": false
+            },
+            {
+                "path": "src/modules/sensors/Ais",
+                "active": false
+            },
+            {
+                "path": "src/modules/sensors/Am2302",
                 "active": false
             },
             {
@@ -141,15 +165,31 @@
                 "active": false
             },
             {
+                "path": "src/modules/sensors/Can",
+                "active": false
+            },
+            {
+                "path": "src/modules/sensors/CanBUS",
+                "active": false
+            },
+            {
                 "path": "src/modules/sensors/Dht1122",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/sensors/Ds18b20",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/sensors/DS2401",
+                "active": false
+            },
+            {
+                "path": "src/modules/sensors/Ds2423",
+                "active": false
+            },
+            {
+                "path": "src/modules/sensors/Ds2482Combined",
                 "active": false
             },
             {
@@ -161,11 +201,19 @@
                 "active": false
             },
             {
+                "path": "src/modules/sensors/Ens160",
+                "active": false
+            },
+            {
                 "path": "src/modules/sensors/ExampleModule",
                 "active": false
             },
             {
                 "path": "src/modules/sensors/ExternalMQTT",
+                "active": false
+            },
+            {
+                "path": "src/modules/sensors/F1031",
                 "active": false
             },
             {
@@ -178,6 +226,10 @@
             },
             {
                 "path": "src/modules/sensors/Hdc1080",
+                "active": false
+            },
+            {
+                "path": "src/modules/sensors/Hlw8032",
                 "active": false
             },
             {
@@ -217,8 +269,8 @@
                 "active": false
             },
             {
-                "path": "src/modules/sensors/ModbusRTU",
-                "active": false
+                "path": "src/modules/sensors/ModbusGroup",
+                "active": true
             },
             {
                 "path": "src/modules/sensors/ModbusRTUasync",
@@ -245,8 +297,8 @@
                 "active": false
             },
             {
-                "path": "src/modules/sensors/Pressure",
-                "active": true
+                "path": "src/modules/sensors/PressureRelay",
+                "active": false
             },
             {
                 "path": "src/modules/sensors/Pzem004t",
@@ -299,6 +351,10 @@
             {
                 "path": "src/modules/sensors/UART",
                 "active": false
+            },
+            {
+                "path": "src/modules/sensors/Vl53l0x",
+                "active": false
             }
         ],
         "executive_devices": [
@@ -307,12 +363,20 @@
                 "active": false
             },
             {
+                "path": "src/modules/exec/Apds9960",
+                "active": false
+            },
+            {
+                "path": "src/modules/exec/Blink",
+                "active": false
+            },
+            {
                 "path": "src/modules/exec/BrokerMQTT",
                 "active": false
             },
             {
                 "path": "src/modules/exec/BurstFireSSR",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/ButtonIn",
@@ -328,7 +392,7 @@
             },
             {
                 "path": "src/modules/exec/Dimmer8266",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/EctoControlAdapter",
@@ -344,6 +408,10 @@
             },
             {
                 "path": "src/modules/exec/Ftp",
+                "active": false
+            },
+            {
+                "path": "src/modules/exec/HC59543",
                 "active": false
             },
             {
@@ -364,6 +432,10 @@
             },
             {
                 "path": "src/modules/exec/Mcp23017",
+                "active": true
+            },
+            {
+                "path": "src/modules/exec/Mfrc522",
                 "active": false
             },
             {
@@ -372,10 +444,18 @@
             },
             {
                 "path": "src/modules/exec/Multitouch",
+                "active": true
+            },
+            {
+                "path": "src/modules/exec/MyLo_ra",
                 "active": false
             },
             {
                 "path": "src/modules/exec/MySensors",
+                "active": false
+            },
+            {
+                "path": "src/modules/exec/OpenThermMonitor",
                 "active": false
             },
             {
@@ -388,6 +468,22 @@
             },
             {
                 "path": "src/modules/exec/Pwm8266",
+                "active": false
+            },
+            {
+                "path": "src/modules/exec/Radio",
+                "active": false
+            },
+            {
+                "path": "src/modules/exec/Radio1334",
+                "active": false
+            },
+            {
+                "path": "src/modules/exec/Radio5102",
+                "active": false
+            },
+            {
+                "path": "src/modules/exec/RadioPCM5102",
                 "active": false
             },
             {
@@ -415,29 +511,29 @@
                 "active": false
             },
             {
-                "path": "src/modules/exec/Telegram_v2",
+                "path": "src/modules/exec/TelegramLT",
                 "active": false
             },
             {
-                "path": "src/modules/exec/TelegramLT",
+                "path": "src/modules/exec/Telegram_v2",
                 "active": true
             },
             {
                 "path": "src/modules/exec/Thermostat",
-                "active": true
+                "active": false
             },
             {
                 "path": "src/modules/exec/WakeOnLanModule",
                 "active": false
-            },
-            {
-                "path": "src/modules/sensors/Ds2423",
-                "active": false
             }
         ],
-        "screens": [
+        "Экраны": [
             {
                 "path": "src/modules/display/DwinI",
+                "active": false
+            },
+            {
+                "path": "src/modules/display/Eink42",
                 "active": false
             },
             {
@@ -450,6 +546,10 @@
             },
             {
                 "path": "src/modules/display/LedFX",
+                "active": false
+            },
+            {
+                "path": "src/modules/display/Max7219",
                 "active": false
             },
             {
@@ -470,6 +570,14 @@
             },
             {
                 "path": "src/modules/display/Smi2_m",
+                "active": false
+            },
+            {
+                "path": "src/modules/display/St7735",
+                "active": false
+            },
+            {
+                "path": "src/modules/display/St7789",
                 "active": false
             },
             {

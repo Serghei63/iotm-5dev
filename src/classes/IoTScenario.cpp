@@ -114,9 +114,7 @@ static IoTValue *boolValue(bool val) {
 
 // Слова, которыми элементы и функции сообщают, что значения нет
 static bool isNoValue(const IoTValue *val) {
-    // неисправный датчик (например, давления) отдаёт число nan
-    if (val->isDecimal) return isnan(val->valD);
-    return val->valS == "none" || val->valS == "nan" || val->valS == "NaN" || val->valS == "null";
+    return !val->isDecimal && (val->valS == "none" || val->valS == "nan" || val->valS == "NaN" || val->valS == "null");
 }
 
 /// NumberExprAST - Класс узла выражения для числовых литералов (Например, "1.0").
@@ -332,7 +330,7 @@ class BinaryExprAST : public ExprAST {
     // пока для сохранения округления в IoTItem применяется хитрость с сохранением внешнего вида числа в строку valS,
     // но некоторые модули и системные не делают этого, поэтому отлавливаем эту ситуацию тут и учитываем.
     static void fillText(IoTValue *val) {
-        if (val->isDecimal && val->valS == "") val->valS = floatText(val->valD);
+        if (val->isDecimal && val->valS == "") val->valS = (String)val->valD;
     }
 
     bool isEqual(IoTValue *lhs, IoTValue *rhs) {
@@ -481,10 +479,16 @@ enum SysOp {
     sysop_getMinutes,     //
     sysop_getSeconds,     //
     sysop_getMonth,       //
-    sysop_getDay,
+    sysop_getMonthText,   //=
+    sysop_getDay,         //=
+    sysop_getWeekday,     //=
+    sysop_getWeekdayText, //=
     sysop_gethhmm,
     sysop_gethhmmss,
     sysop_getTime,
+    sysop_getUnixTime,     //=
+    sysop_dateToUnix,      //=
+    sysop_unixToDate,      //=
     sysop_getRSSI,
     sysop_getIP,
     sysop_mqttPub,
@@ -507,10 +511,16 @@ static SysOp getSysOp(uint32_t calleeHash) {
         case hashLit("getMinutes"): return sysop_getMinutes;
         case hashLit("getSeconds"): return sysop_getSeconds;
         case hashLit("getMonth"): return sysop_getMonth;
+        case hashLit("getMonthText"): return sysop_getMonthText;
         case hashLit("getDay"): return sysop_getDay;
+        case hashLit("getWeekday"): return sysop_getWeekday;
+        case hashLit("getWeekdayText"): return sysop_getWeekdayText;
         case hashLit("gethhmm"): return sysop_gethhmm;
         case hashLit("gethhmmss"): return sysop_gethhmmss;
         case hashLit("getTime"): return sysop_getTime;
+        case hashLit("getUnixTime"): return sysop_getUnixTime;   //=
+        case hashLit("dateToUnix"): return sysop_dateToUnix;     //=
+        case hashLit("unixToDate"): return sysop_unixToDate;     //=
         case hashLit("getRSSI"): return sysop_getRSSI;
         case hashLit("getIP"): return sysop_getIP;
         case hashLit("mqttPub"): return sysop_mqttPub;
@@ -555,6 +565,62 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
                 value.isDecimal = false;
                 value.valS = getDateTimeDotFormated();
                 break;
+            case sysop_getUnixTime:
+                value.isDecimal = true;
+                value.valD = (double)(time(nullptr) - 1700000000); // Остается ~97 000 000 — точность до 1 сек сохраняется!
+                break;
+            case sysop_dateToUnix:
+                value.isDecimal = true;
+                value.valD = 0;
+                    if (param.size() >= 1 && !param[0].isDecimal) {
+                        int d = 0, m = 0, y = 0, hh = 0, mm = 0, ss = 0;
+                // Поддерживает форматы "ДД.ММ.ГГГГ ЧЧ:ММ:СС", "ДД.ММ.ГГГГ ЧЧ:ММ" и "ДД.ММ.ГГГГ"
+                        int parsed = sscanf(param[0].valS.c_str(), "%d.%d.%d %d:%d:%d", &d, &m, &y, &hh, &mm, &ss);
+                    if (parsed >= 3) {
+                        struct tm t = {0};
+                        t.tm_mday = d;
+                        t.tm_mon = m - 1;
+                        t.tm_year = y - 1900;
+                        t.tm_hour = hh;
+                        t.tm_min = mm;
+                        t.tm_sec = ss;
+                        t.tm_isdst = -1; // Автоопределение летнего/зимнего времени
+                        time_t ts = mktime(&t);
+                    if (ts != -1) {
+                        value.valD = (double)(ts - 1700000000);
+                    }
+                }
+            }
+    
+                break;
+            case sysop_unixToDate:
+            value.isDecimal = false;
+            value.valS = "";
+            if (param.size() >= 1 && param[0].isDecimal) {
+                time_t ts = (time_t)param[0].valD + 1700000000;
+                struct tm timeinfo;
+                localtime_r(&ts, &timeinfo);
+                char buf[24];
+                // Если передан второй аргумент 1 -> короткий формат "ДД.ММ.ГГГГ", иначе полный "ДД.ММ.ГГГГ ЧЧ:ММ:СС"
+                if (param.size() >= 2 && param[1].valD == 1) {
+                    strftime(buf, sizeof(buf), "%d.%m.%Y", &timeinfo);
+                } else {
+                    strftime(buf, sizeof(buf), "%d.%m.%Y %H:%M:%S", &timeinfo);
+                }
+                value.valS = String(buf);
+            }
+            break;       
+            case sysop_getMonthText:
+                value.isDecimal = false;
+                value.valS = getTimeLocal_Month(true);
+                break;
+            case sysop_getWeekday:
+                value.valD = _time_local.day_of_week;
+                break;
+            case sysop_getWeekdayText:
+                value.isDecimal = false; // <-- Снимаем флаг числа, переводим в строку!
+                value.valS = getTimeLocal_Weekday(true); 
+                break;      
             default:
                 break;
         }
@@ -565,6 +631,9 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
             case sysop_getMinutes:
             case sysop_getSeconds:
             case sysop_getMonth:
+            case sysop_getMonthText:
+            case sysop_getWeekday:
+            case sysop_getWeekdayText:
             case sysop_getDay:
             case sysop_gethhmm:
             case sysop_gethhmmss:
@@ -631,7 +700,7 @@ IoTValue sysExecute(SysOp command, std::vector<IoTValue> &param) {
         case sysop_mqttPub:
             if (param.size() == 2) {
                 String tmpStr = param[1].valS;
-                if (param[1].isDecimal) tmpStr = floatText(param[1].valD);
+                if (param[1].isDecimal) tmpStr = String(param[1].valD);
                 value.valD = publish(param[0].valS, tmpStr);
             }
             break;

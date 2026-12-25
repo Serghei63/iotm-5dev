@@ -91,6 +91,12 @@ Time_t _time_local;
 Time_t _time_utc;
 bool _time_isTrust = false;
 
+// Запомнить значение для values.json и взвести флаг отложенного сохранения
+void storeValue(const String& key, const String& value) {
+    jsonWriteStr(valuesFlashJson, key, value);
+    needSaveValues = true;
+}
+
 // DynamicJsonDocument settingsFlashJsonDoc(JSON_BUFFER_SIZE);
 // DynamicJsonDocument paramsFlashJsonDoc(JSON_BUFFER_SIZE);
 // DynamicJsonDocument paramsHeapJsonDoc(JSON_BUFFER_SIZE);

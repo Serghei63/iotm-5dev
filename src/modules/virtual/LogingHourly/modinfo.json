@@ -1,5 +1,5 @@
 {
-    "menuSection": "virtual_elments",
+    "menuSection": "Виртуальные элементы",
     "configItem": [
         {
             "global": 0,
@@ -41,7 +41,7 @@
             "test": "Параметр необходим для разработчиков. Режим тестирования. График будет обновляться не раз в час, а кадый заданный в int интервал."
         }
     },
-    "defActive": true,
+    "defActive": false,
     "usedLibs": {
         "esp32*": [],
         "esp82*": [],

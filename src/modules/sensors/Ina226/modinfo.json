@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -14,7 +14,13 @@
             "plus": 0,
             "multiply": 1,
             "round": 3,
-            "int": 10
+            "int": 10,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3],
+                "addr": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"]
+            }
         },
         {
             "global": 0,
@@ -29,7 +35,13 @@
             "plus": 0,
             "multiply": 1,
             "round": 3,
-            "int": 10
+            "int": 10,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3],
+                "addr": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"]
+            }
         },
         {
             "global": 0,
@@ -44,7 +56,13 @@
             "plus": 0,
             "multiply": 1,
             "round": 3,
-            "int": 10
+            "int": 10,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3],
+                "addr": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"]
+            }
         },
         {
             "global": 0,
@@ -59,7 +77,13 @@
             "plus": 0,
             "multiply": 1,
             "round": 3,
-            "int": 10
+            "int": 10,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3],
+                "addr": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"]
+            }
         },
         {
             "global": 0,
@@ -75,7 +99,13 @@
             "maxV": 3.2,
             "adjClbr": 0,
             "resol": 4,
-            "btn-getClbr": "nil"
+            "btn-getClbr": "nil",
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3],
+                "addr": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"]
+            }
         }
     ],
     "about": {

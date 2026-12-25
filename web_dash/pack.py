@@ -80,7 +80,7 @@ def port_expanders():
 def steelseries():
     """приборы SteelSeries для панели. Лишние вынимаются, чтобы не занимать место на плате"""
     js = read(os.path.join(root, "web_dash", "vendor", "steelseries-min.js")).decode("utf-8").replace("\r\n", "\n")
-    unused = "RadialVertical DisplayMulti Level WindDirection Horizon StopWatch Altimeter TrafficLight Clock Odometer Led"
+    unused = "RadialVertical DisplayMulti Level WindDirection Horizon StopWatch Altimeter TrafficLight Clock Led"
     names = dict(re.findall(r"(\w+):(\w+)", js[js.rindex("return{Radial:"):]))
     for item in unused.split():
         found = [m.start() for m in re.finditer(r"var %s=function\(" % re.escape(names[item]), js)]

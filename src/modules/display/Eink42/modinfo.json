@@ -1,0 +1,103 @@
+{
+    "menuSection": "Экраны",
+    "configItem": [
+        {
+            "name": "Экран Eink42",
+            "type": "Reading",
+            "subtype": "Eink42",
+            "id": "eink",
+            "widget": "anydataDef",
+            "page": "Экран",
+            "descr": "Состояние",
+            "cs": 21,
+            "dc": 17,
+            "rst": 16,
+            "busy": 22,
+            "rotation": 0,
+            "debug": 1
+        }
+    ],
+    "about": {
+        "authorName": "Serghei Crasnicov",
+        "authorContact": "",
+        "authorGit": "",
+        "specialThanks": "AI Gemini",
+        "moduleName": "Eink42",
+        "moduleVersion": "2.2",
+        "usedRam": {
+            "esp32_4mb": 20,
+            "esp8266_4mb": 20
+        },
+        "title": "Дисплей E-Ink 4.2 (Eink42)",
+        "moduleDesc": "Модуль для вывода информации на черно-белый e-ink дисплей 4.2 дюйма (400x300). Управляется полностью через сценарии автоматизации.",
+        "propInfo": {
+            "cs": "Пин SPI Chip Select (CS)",
+            "dc": "Пин Data/Command (DC)",
+            "rst": "Пин Reset (RST)",
+            "busy": "Пин Busy (BUSY)",
+            "rotation": "Поворот экрана (0, 1, 2, 3)",
+            "debug": "Включить логи отладки (0/1)"
+        },
+        "funcInfo": [
+            {
+                "name": "fullRefresh",
+                "descr": "Полная перерисовка экрана (заполнение белым + сброс фантомных изображений)",
+                "params": []
+            },
+            {
+                "name": "setRotation",
+                "descr": "Установить угол поворота экрана",
+                "params": ["rotation (0, 1, 2, 3)"]
+            },
+            {
+                "name": "updateData",
+                "descr": "Вывод текста или числа в фиксированной прямоугольной области (Bounding Box) с полной зачисткой",
+                "params": [
+                    "text",
+                    "x",
+                    "y",
+                    "w (ширина прямоугольника зачистки/виджета)",
+                    "h (высота прямоугольника зачистки/виджета)",
+                    "fontIdx (1-FreeSans12, 2-FreeSans24, 3-OpenSans60, 4-OpenSans90, 5-OpenSans120)",
+                    "align (0-влево, 1-по центру, 2-вправо внутри области W)",
+                    "format (0-as is, 1-pad spaces, 2-pad zeros)",
+                    "decimals (0..3)"
+                ]
+            },
+            {
+                "name": "updateSplitValue",
+                "descr": "Вывод числа с разделением шрифтов (целая часть — крупно, дробная и единицы — мелко). Автоматически центрируется по ширине W.",
+                "params": [
+                    "text (значение, напр. '23.4 C' или '45 %')",
+                    "x",
+                    "y",
+                    "w (ширина прямоугольника зачистки)",
+                    "h (высота прямоугольника зачистки)",
+                    "fontMain (шрифт целой части 1..5)",
+                    "fontSub (шрифт дробной части 1..5)",
+                    "decimals (знаков после запятой, 0 - без дробной части)"
+                ]
+            },
+            {
+                "name": "showImage",
+                "descr": "Отобразить 1-bit BMP файл из LittleFS с опциональной зачисткой области",
+                "params": [
+                    "path (путь к файлу, напр. /bg.bmp)", 
+                    "x", 
+                    "y",
+                    "w (ширина очистки, по умолчанию размер BMP)",
+                    "h (высота очистки, по умолчанию размер BMP)"
+                ]
+            }
+        ]
+    },
+    "defActive": false,
+    "usedLibs": {
+        "esp32*": [
+            "zinggjm/GxEPD2 @ ^1.5.9"
+        ],
+        "esp82*": [
+            "zinggjm/GxEPD2 @ ^1.5.9"
+        ]
+    }
+}

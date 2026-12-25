@@ -1,4 +1,5 @@
 #include "Global.h"
+#include "DebugTrace.h"
 #include "classes/IoTItem.h"
 #include "UpgradeFirm.h"
 // #define FB_NO_UNICODE
@@ -42,15 +43,7 @@ struct ButtonMenu
     String setId = "";
     String value = "";
 };
-/*
-struct updateFirm {
-    String settingsFlashJson;
-    String configJson;
-    String layoutJson;
-    String scenarioTxt;
-    String chartsData;
-};
-*/
+
 std::map<String, ButtonMenu *> mapBtnMenu;   // <btnName, ID>
 std::map<String, ButtonMenu *> mapBtnInline; // <btnName, ID>
 
@@ -86,10 +79,18 @@ public:
         //  _myBot->enableUTF8Encoding(true);
         _myBot->setChatID(_chatID);
         //        _myBot->showMenuText("help","help",false);
+        tlgrmItem = this;
     }
 
     void loop()
     {
+        if (isNetworkActive())
+        {
+            bool postMsgTelegram = true;
+            jsonRead(settingsFlashJson, "debugTraceMsgTlgrm", postMsgTelegram, false);
+            sendDebugTraceAndFreeMemory(postMsgTelegram);
+        }
+
         if (_receiveMsg && isNetworkActive())
         {
             _myBot->tick();
@@ -101,7 +102,6 @@ public:
                 {
                     SerialPrint("I", F("Update"), F("Откат OTA успешно выполнен"));
                     _myBot->sendMessage("Откат OTA запущен, плата будет перезагружена", _chatID);
-                    saveValuesNow();
                     ESP.restart();
                 }
                 else
@@ -127,19 +127,19 @@ public:
                     ota = F("OK");
                 _myBot->sendMessage(ota, _chatID);
                 if (_OTAstate == 2)
-                    ESP.restart();  // значения сохранены в putUserDataToRam() перед обновлением
+                    ESP.restart();
                 _OTAstate = -1;
             }
             if (fl_reboot)
             {
                 _myBot->tickManual();
-                saveValuesNow();
                 ESP.restart();
             }
         }
         // Далее вызов doByInterval для обработки комманд
         IoTItem::loop();
     }
+
 
     void doByInterval()
     {

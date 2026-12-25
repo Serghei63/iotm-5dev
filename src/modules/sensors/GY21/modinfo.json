@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -11,7 +11,12 @@
             "page": "Сенсоры",
             "descr": "Температура",
             "round": 1,
-            "int": 15
+            "int": 15,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }
         },
         {
             "global": 0,
@@ -23,7 +28,12 @@
             "page": "Сенсоры",
             "descr": "Влажность",
             "round": 1,
-            "int": 15
+            "int": 15,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }
         }
     ],
     "about": {

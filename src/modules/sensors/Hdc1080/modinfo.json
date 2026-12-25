@@ -1,5 +1,5 @@
 {
-    "menuSection": "sensors",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -12,7 +12,12 @@
             "descr": "1080 Температура",
             "int": 15,
             "addr": "0x40",
-            "round": 1
+            "round": 1,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }
         },
         {
             "global": 0,
@@ -25,7 +30,12 @@
             "descr": "1080 Влажность",
             "int": 15,
             "addr": "0x40",
-            "round": 1
+            "round": 1,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }
         }
     ],
     "about": {

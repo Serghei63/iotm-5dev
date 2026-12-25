@@ -1,5 +1,5 @@
 {
-    "menuSection": "executive_devices",
+    "menuSection": "Сенсоры",
     "configItem": [
         {
             "global": 0,
@@ -17,7 +17,13 @@
             "addr": "",
             "int": 10,
             "round": 0,
-            "needSave": 0
+            "needSave": 0,
+            "order": 1,
+            "options": {
+                "needSave": [0, 1],
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }
         },
         {
             "global": 0,
@@ -35,7 +41,13 @@
             "addr": "",
             "int": 10,
             "round": 0,
-            "needSave": 0
+            "needSave": 0,
+            "order": 1,
+            "options": {
+                "needSave": [0, 1],
+                "global": [0, 1],
+                "round": [0, 1, 2]
+            }            
         }
     ],
     "about": {

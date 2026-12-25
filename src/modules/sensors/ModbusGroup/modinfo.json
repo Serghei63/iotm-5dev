@@ -1,0 +1,144 @@
+{
+    "menuSection": "Сенсоры",
+    "configItem": [
+        {
+            "global": 0,
+            "name": "ModbusClient",
+            "type": "Reading",
+            "subtype": "mbClient",
+            "id": "mbClient",
+            "widget": "anydata",
+            "page": "ModbusGroup",
+            "descr": "Ошибки на шине RS-485",
+            "RX": 18,
+            "TX": 17,
+            "DIR_PIN": "",
+            "baud": 9600,
+            "protocol": "SERIAL_8N1",
+            "debug": 0,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "baud": ["9600", "115200"],
+                "protocol": ["SERIAL_8N1", "SERIAL_8N2"],
+                "debug": [0, 1]
+            }
+        },
+        {
+            "global": 0,
+            "name": "ModbusPoll",
+            "type": "Reading",
+            "subtype": "mbPoll",
+            "id": "meter_poll",
+            "widget": "anydataTmp",
+            "page": "ModbusGroup",
+            "descr": "Групповой опрос устройств",
+            "int": 2,
+            "addr": 1,
+            "func": "0x03",
+            "reg": "0x0000",
+            "count": 6,
+            "order": 1,
+            "options": {
+                "func":  ["0x01", "0x02", "0x03", "0x04"]
+           }
+        },
+        {
+            "global": 0,
+            "name": "ModbusSens",
+            "type": "Reading",
+            "subtype": "mbSens",
+            "id": "voltage",
+            "widget": "anydataTmp",
+            "page": "ModbusGroup",
+            "descr": "Виртуальный сенсор",
+            "parent": "meter_poll",
+            "offset": 0,
+            "count": 1,
+            "isFloat": 0,
+            "div": 10,
+            "plus": 0,
+            "round": 1,
+            "onlyOnChange": 0,
+            "order": 1,
+            "options": {
+                "div":  [1, 10, 100, 1000],
+                "round": [0, 1, 2, 3],
+                "needSave": [0, 1],
+                "global": [0, 1],
+                "onlyOnChange": [0, 1],
+                "isFloat": [0, 1]
+           }
+        }
+    ],
+    "about": {
+        "authorName": "Serghei Crasnicov",
+        "authorContact": "https://t.me/Serghei63",
+        "authorGit": "https://github.com/Serghei63",
+        "specialThanks": "Mit4bmw",
+        "moduleName": "ModbusGroup",
+        "moduleVersion": "3.0",
+        "usedRam": {
+            "esp32_4mb": 10,
+            "esp8266_4mb": 10
+        },
+        "subTypes": [
+            "mbClient",
+            "mbPoll",
+            "mbSens"
+        ],
+        "title": "ModbusGroup",
+        "moduleDesc": "Оптимизированный асинхронный опрос и запись Modbus RTU устройств (Client/Poll/Sens)",
+        "propInfo": {
+            "RX": "Пин RX UART",
+            "TX": "Пин TX UART",
+            "DIR_PIN": "Пин управления RE/DE трансивера MAX485",
+            "baud": "Скорость передачи UART (9600, 115200)",
+            "protocol": "Формат кадра UART: SERIAL_8N1 или SERIAL_8N2",
+            "debug": "1 — включить подробный лог запросов/ответов в Serial, 0 — только ошибки",
+            "int": "Интервал автоматического опроса в секундах",
+            "addr": "Modbus ID ведомого устройства (Slave ID)",
+            "func": "Функция чтения Modbus: 0x01 (Coils), 0x02 (Discrete Inputs), 0x03 (Holding Registers), 0x04 (Input Registers)",
+            "reg": "Начальный адрес регистра (в HEX: 0x0000 или DEC)",
+            "parent": "ID родительского поллера (mbPoll), к которому привязан сенсор",
+            "offset": "Смещение переменной внутри буфера: индекс регистра (для 0x03/0x04) или индекс бита (для 0x01/0x02)",
+            "count": "У ModbusPoll количество регистров. У сенсоров: 1 (int16), 2 (int32/float)",
+            "isFloat": "1 — значение IEEE 754 Float (32 бита), 0 — целое число",
+            "div": "Делитель прочитанного значения (например, 10 для перевода 2205 в 220.5V)",
+            "round": "Количество знаков после запятой для округления",
+            "onlyOnChange": "1 — генерировать событие только при изменении значения",
+            "options": "Перечень элементов управления для выбора в выпадающем списке (для полей: baud, protocol, debug, div, round, needSave, global, onlyOnChange, isFloat)"
+        },
+        "funcInfo": [
+            {
+                "name": "writeSingleCoils",
+                "descr": "Запись в койл (битовое поле) одного бита, вызывать из ModbusAsunc. Функция 0х05 протокола. Пример: mb.writeSingleCoils(1, \"0х0000\", 1)",
+                "params": ["Адрес","Регистр","Данные"]
+            },
+            {   
+                "name": "writeSingleRegister",
+                "descr": "Запись данных в один регистр, вызывать из ModbusAsunc. Функция 0х06 протокола. Пример: mb.writeSingleRegister(1, \"0х0000\", 128)",
+                "params": ["Адрес","Регистр","Данные"]
+            }, 
+            {
+                "name": "writeMultipleCoils",
+                "descr": "Запись данных в несколько койлов до 16 (число от 0 до 65535), вызывать из ModbusAsunc. Функция 0x0F протокола. Пример: mb.writeMultipleCoils(1, \"0х0000\", 4, 3) - будут записаны в четыре бита 0011",
+                "params": ["Адрес","Регистр","Кличество койлов (бит)","Данные"]
+            },
+            {
+                "name": "writeMultipleRegisters",
+                "descr": "Запись данных в несколько регистров, вызывать из ModbusAsunc. Записывает несколько регистров!!!!! Подходит для записи графиков в экраны Dwin. Функция 0х10 протокола. Пример: mb.writeMultipleRegisters(1, \"0х0000\", 1234.987)",
+                "params": ["Адрес","Регистр","Данные"]
+            }
+        ]
+    },
+    "defActive": false,
+    "usedLibs": {
+        "esp32s3_n16r8": [
+            "https://github.com/eModBus/eModBus"
+        ],
+        "esp32*": [
+            "https://github.com/eModBus/eModBus"
+        ]
+    }
+}

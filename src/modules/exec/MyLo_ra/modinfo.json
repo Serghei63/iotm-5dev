@@ -1,0 +1,82 @@
+{
+    "menuSection": "executive_devices",
+    "configItem": [
+        {
+            "global": 0,
+            "name": "MyLo_raGate",
+            "type": "Reading",
+            "subtype": "MyLo_raGate",
+            "id": "lgt",
+            "widget": "nil",
+            "page": "",
+            "descr": "",
+            "order": 1,
+            "options": {
+                "global": [0, 1]
+            }            
+        },
+        {
+            "global": 0,
+            "name": "MyLo_raNode",
+            "type": "Reading",
+            "subtype": "MyLo_raNode",
+            "id": "n",
+            "widget": "anydataTmp",
+            "page": "MyLo_ra",
+            "descr": "Температура",
+            "orange": 60,
+            "red": 120,
+            "offline": 180,
+            "round": 1,
+            "order": 1,
+            "options": {
+                "global": [0, 1],
+                "round": [0, 1, 2, 3]
+            }            
+        }
+    ],
+    "about": {
+        "authorName": "",
+        "authorContact": "",
+        "authorGit": "",
+        "specialThanks": "",
+        "moduleName": "MyLo_raGate",
+        "moduleVersion": "0.0",
+        "usedRam": {
+            "esp32_4mb": 15,
+            "esp8266_4mb": 0
+        },
+        "title": "Гейт MyLo_ra",
+        "moduleDesc": "Устройство состоит из esp32 и подключенному к нему радиомодулю Ra-01.",
+        "retInfo": "",
+        "propInfo": {
+            "id": "Для настройки следует выбрать один раз MySensorsGate и выбрать сколько необходимо раз MySensorsNode. Вместо ID нужно указать например - n100s1. Это значит что мы будем получать данные с ноды 100 и с сенсора этой ноды под номером 1",
+            "orange": "количество минут после которого окрасить виджет в оранжевый цвет",
+            "red": "количество минут после которого окрасить виджет в красный цвет",
+            "offline": "количество минут после которого отобразить что устройство offline, если все три orange red и offline поставить в ноль - то функция окраски выключится"
+        },
+        "funcInfo": [
+            {
+                "name": "send",
+                "descr": "Отправить данные или команду на ноду/датчик MySensors. Пример: gt.send(30, 0, 2, 1, value)",
+                "params": [
+                    "Номер ноды",
+                    "Номер сенсора (Child ID)",
+                    "Тип данных",
+                    "Тип команды",
+                    "Значение (Payload)"
+                ]
+            }
+        ]
+    },
+    "defActive": false,
+    "usedLibs": {
+        "esp32c6_4mb": [
+            "exclude"
+        ],
+        "esp32c6_8mb": [
+            "exclude"
+        ],
+        "esp32*": []
+    }
+}

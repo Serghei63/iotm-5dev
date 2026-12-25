@@ -1,5 +1,5 @@
 {
-  "menuSection": "sensors",
+  "menuSection": "Сенсоры",
   "configItem": [
     {
       "global": 0,
@@ -18,7 +18,12 @@
       "red": 120,
       "offline": 180,
       "int": 60,
-      "debug": 0
+      "debug": 0,
+      "order": 1,
+      "options": {
+        "global": [0, 1],
+        "round": [0, 1, 2]
+      }
     }
   ],
   "about": {
