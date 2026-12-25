@@ -30,6 +30,16 @@ bool IoTGpio::forbidden(int pin) {
         }
         return true;
     }
+#elif defined(CONFIG_IDF_TARGET_ESP32)
+    // у обычного ESP32 к выводам 6-11 подключена flash: обращение к ним вешает плату
+    if (pin >= 6 && pin <= 11) {
+        static uint16_t reported = 0;
+        if (!(reported & (1 << pin))) {
+            reported |= 1 << pin;
+            Serial.printf_P(PSTR("[E] [GPIO] pin %d is used by flash memory, ignored\n"), pin);
+        }
+        return true;
+    }
 #endif
     return pin < 0 || pin > 99;  // расширителя с таким номером нет
 }

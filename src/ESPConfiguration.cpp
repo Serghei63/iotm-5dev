@@ -7,23 +7,47 @@ extern IoTGpio IoTgpio;
 std::list<IoTItem*> IoTItems;
 void* getAPI(String subtype, String params);
 
+// Следующий элемент массива конфигурации: объект от { до парной }. Скобки внутри строк не считаются: раньше
+// элемент обрезался на первой }, и если она была в описании или шаблоне сообщения, элемент выпадал с ошибкой
+static bool nextConfigElement(File& file, String& out) {
+    out = "";
+    int c;
+    do {
+        c = file.read();
+        if (c < 0 || c == ']') return false;
+    } while (c != '{');
+    out.reserve(256);
+    int depth = 0;
+    bool inString = false, escaped = false;
+    while (c >= 0) {
+        out += (char)c;
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (c == '\\') escaped = true;
+            else if (c == '"') inString = false;
+        } else if (c == '"') {
+            inString = true;
+        } else if (c == '{') {
+            depth++;
+        } else if (c == '}' && --depth == 0) {
+            return true;
+        }
+        c = file.read();
+    }
+    return false;  // файл оборвался посреди элемента
+}
+
 void configure(String path) {
     File file = seekFile(path);
     if (!file) {
         SerialPrint(F("E"), F("FS"), F("configure file open error"));
         return;
     }
-    file.setTimeout(0);  // данные файла доступны сразу, иначе в конце файла readStringUntil() ждёт 1 секунду
+    file.setTimeout(0);  // данные файла доступны сразу, иначе в конце файла find() ждёт 1 секунду
     file.find("[");
-    while (file.available()) {
-        String jsonArrayElement = file.readStringUntil('}') + "}";
-        if (jsonArrayElement.startsWith(",")) {
-            jsonArrayElement = jsonArrayElement.substring(1, jsonArrayElement.length());  //это нужно оптимизировать в последствии
-        }
-        if (jsonArrayElement == "]}") {
-            jsonArrayElement = "";
-        }
-        if (jsonArrayElement != "") {
+    String jsonArrayElement;
+    while (nextConfigElement(file, jsonArrayElement)) {
+        {
             IoTItem* myIoTItem;
             String subtype;
             if (!jsonRead(jsonArrayElement, F("subtype"), subtype)) {  //если нет такого ключа в представленном json или он не валидный
@@ -32,6 +56,12 @@ void configure(String path) {
             } else {
                 //(IoTItem*) - getAPI вернула ссылку, что бы ее привести к классу IoTItem используем
                 myIoTItem = (IoTItem*)getAPI(subtype, jsonArrayElement);
+                if (!myIoTItem) {
+                    // прошивку собирают в Configurator с выбранными модулями: элемент без своего модуля раньше пропадал молча
+                    String id;
+                    jsonRead(jsonArrayElement, F("id"), id, false);
+                    SerialPrint(F("E"), F("Config"), String(F("модуля ")) + subtype + F(" нет в этой прошивке, элемент ") + id + F(" не создан"));
+                }
                 if (myIoTItem) {
                     void* driver;
                     // пробуем спросить драйвер GPIO
@@ -57,6 +87,7 @@ void configure(String path) {
     }
     file.close();
     SerialPrint("i", "Config", F("Configured"));
+    pruneValues();
 /*      
 #ifdef ESP32
   if(HOMEdDiscovery)

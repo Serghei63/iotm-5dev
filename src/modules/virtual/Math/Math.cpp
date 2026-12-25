@@ -95,7 +95,12 @@ public:
 
             IoTValue valTmp;
             valTmp.isDecimal = true;
-            valTmp.valD = map(val, in_min, in_max, out_min, out_max);
+            // map() из ядра считает в целых числах; выполнять вычисление во float сохраняет дробную часть.
+            if (in_max == in_min) {
+                SerialPrint("E", F("IoTMath"), F("map: границы входа совпадают"));
+                return {};
+            }
+            valTmp.valD = (val - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
             valTmp.valS = String(valTmp.valD);
             return valTmp;
         } 

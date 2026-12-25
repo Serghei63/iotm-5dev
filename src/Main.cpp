@@ -7,6 +7,7 @@
 #include <Wire.h>
 #endif
 #include "DebugTrace.h"
+#include "utils/SysLog.h"
 #if defined(ESP32)
 #include <esp_task_wdt.h>
 #include <WiFi.h>
@@ -23,7 +24,9 @@ void elementsLoop() {
     // передаем управление каждому элементу конфигурации для выполнения своих функций
     for (std::list<IoTItem *>::iterator it = IoTItems.begin(); it != IoTItems.end(); ++it) {
         if (benchTaskItem) benchTaskItem->preTaskFunction((*it)->getID());
+        loopStageItem((*it)->idChars());
         (*it)->loop();
+        loopStage(F("элементы"));
         loopStatPart(*it);
         if (benchTaskItem) benchTaskItem->postTaskFunction((*it)->getID());
         if (!((*it)->iAmLocal) && (*it)->getIntFromNet() == -1) {
@@ -33,6 +36,7 @@ void elementsLoop() {
         }
     }
 
+    loopStage(F("сценарии"));
     handleOrder();
     handleEvent();
     loopStatPart(F("сценарии"));
@@ -110,6 +114,7 @@ void setup() {
     // esp_register_shutdown_handler(debugUpdate);
 #endif // RESTART_DEBUG_INFO
     safeStartInit();
+    loopStage(F("запуск"));
     // Печать или оправка отладочной информации
     printDebugTrace();
     startWatchDog();
@@ -135,6 +140,9 @@ void setup() {
     // синхронизация глобальных переменных с flash
     globalVarsSync();
 
+    // системный журнал: почему плата запустилась и что было до этого
+    sysLogBoot();
+
     stopErrorMarker(SETUPBASE_ERRORMARKER);
 
     initErrorMarker(SETUPCONF_ERRORMARKER);
@@ -156,14 +164,21 @@ void setup() {
         SerialPrint("i", "i2c", F("i2c pins overriding done"));
     }
     // настраиваем микроконтроллер
-    if (safeStartActive()) jsonWriteInt(errorsHeapJson, F("safe"), 1);
-    else configure("/config.json");
+    // после нескольких сбоев подряд запускаемся без конфигурации и сценария, чтобы до платы можно было добраться
+    if (safeStartActive()) {
+        jsonWriteInt(errorsHeapJson, F("safe"), 1);
+        safeStartOutputs();
+    } else {
+        loopStage(F("запуск: конфигурация"));
+        configure("/config.json");
+    }
 
     stopErrorMarker(SETUPCONF_ERRORMARKER);
 
     initErrorMarker(SETUPSCEN_ERRORMARKER);
 
     // подготавливаем сценарии
+    loopStage(F("запуск: сценарий"));
     if (!safeStartActive()) iotScen.loadScenario("/scenario.txt");
     // создаем событие завершения инициализации основных моментов
     createItemFromNet("onInit", "1", 1);
@@ -173,6 +188,7 @@ void setup() {
     initErrorMarker(SETUPINET_ERRORMARKER);
 
 // подключаемся к роутеру
+    loopStage(F("запуск: Wi-Fi"));
 #if defined(WIFI_BACKGROUND)
     wifiInit();
 #elif !defined(WIFI_ASYNC)
@@ -265,6 +281,7 @@ void setup() {
 
 void loop() {
 #if defined(WIFI_ASYNC)
+    wifiEventsLoop();
     static bool udpFirstFlag = true;
     if (isNetworkActive() && udpFirstFlag) {
         udpFirstFlag = false;
@@ -277,8 +294,10 @@ void loop() {
 #endif    
 
     safeStartLoop();
+    sysLogLoop();
     loopStatBegin();
 #ifdef WIFI_BACKGROUND
+    loopStage(F("Wi-Fi"));
     wifiLoop();
     loopStatPart(F("Wi-Fi"));
     static bool started = false;
@@ -290,6 +309,7 @@ void loop() {
     if (benchLoadItem) benchLoadItem->preLoadFunction();
     if (benchTaskItem) benchTaskItem->preTaskFunction("TickerScheduler");
     initErrorMarker(TICKER_ERRORMARKER);
+    loopStage(F("задачи"));
     ts.update();
     loopStatPart(F("задачи"));
     stopErrorMarker(TICKER_ERRORMARKER);
@@ -300,6 +320,7 @@ void loop() {
     if (benchTaskItem) benchTaskItem->preTaskFunction("webServer");
 #ifdef STANDARD_WEB_SERVER
     initErrorMarker(HTTP_ERRORMARKER);
+    loopStage(F("веб-сервер"));
     HTTP.handleClient();
     loopStatPart(F("веб-сервер"));
     stopErrorMarker(HTTP_ERRORMARKER);
@@ -308,11 +329,11 @@ void loop() {
     if (benchTaskItem) benchTaskItem->preTaskFunction("webSocket");
 #ifdef STANDARD_WEB_SOCKETS
     initErrorMarker(SOCKETS_ERRORMARKER);
+    loopStage(F("веб-сокет"));
     standWebSocket.loop();
     wsSendLoop();
     loopStatPart(F("веб-сокет"));
-
-   // ==============
+    loopStage(F("новая конфигурация"));
     reconfigureIfAsked();
     loopStatPart(F("новая конфигурация"));
     stopErrorMarker(SOCKETS_ERRORMARKER);
@@ -320,6 +341,7 @@ void loop() {
     if (benchTaskItem) benchTaskItem->postTaskFunction("webSocket");
     if (benchTaskItem) benchTaskItem->preTaskFunction("mqtt");
     initErrorMarker(MQTT_ERRORMARKER);
+    loopStage(F("MQTT"));
     mqttLoop();
     loopStatPart(F("MQTT"));
     stopErrorMarker(MQTT_ERRORMARKER);

@@ -1091,18 +1091,24 @@ function setEdit(v){
 $("edit").onclick=function(){
   if(!D)return;$("edit").disabled=true;
   get("/login").then(check).then(function(){before=clone(D);return listFiles()}).then(function(){setEdit(true)}).catch(function(e){msg("Правка не открылась: "+err(e))}).then(function(){$("edit").disabled=false})};
-$("cancel").onclick=function(){if(dirty&&!confirm("Выйти и потерять изменения?"))return;D=before;bgLoad();setEdit(false)};
+$("cancel").onclick=function(){if(dirty&&!confirm("Выйти и потерять изменения?"))return;var n=bgNew;bgNew=[];D=before;bgClean(D,n);bgLoad();setEdit(false)};
+/* Фон пишется в новый файл, а не поверх прежнего: иначе «Отмена» вернула бы ссылку на уже заменённую картинку.
+   Ненужные файлы фона удаляются после сохранения или отмены */
+var bgNew=[];
+function bgUsed(d){var u={};(d&&d.pages||[]).forEach(function(p){if(p.bg&&p.bg.img)u[String(p.bg.img).split("?")[0]]=1});return u}
+function bgClean(keep,list){var u=bgUsed(keep);list.forEach(function(f){if(!u[f])fetch("/edit",{method:"DELETE",body:new URLSearchParams({path:f}),credentials:"same-origin"}).catch(function(){})})}
 $("undo").onclick=undo;
 $("save").onclick=function(){
   var s=JSON.stringify(D);$("save").disabled=true;msg("Сохраняю…");
   try{localStorage.setItem("dash_copy",s)}catch(e){}
   upload(FILE,new Blob([s],{type:"application/json"})).then(function(){return get(FILE)}).then(check).then(function(r){return r.text()}).then(function(t){
     if(t!==s)throw Error("файл на плате не совпал, возможно, не хватило места");
-    stored=true;
+    stored=true;bgClean(D,bgNew.concat(Object.keys(bgUsed(before))));bgNew=[];before=clone(D);
     if(JSON.stringify(D)===s)setEdit(false);else msg("Сохранено, но после этого были новые изменения. Сохраните ещё раз.")
   }).catch(function(e){msg("Не сохранилось: "+err(e)+". Изменения остались на экране, попробуйте ещё раз.")}).then(function(){$("save").disabled=false})};
 function bgUpload(file){
-  msg("Загружаю картинку…");var u=URL.createObjectURL(file),m=new Image(),pid=P().id,BG="/dash_bg"+(pid==="1"?"":pid)+".jpg";
+  msg("Загружаю картинку…");var u=URL.createObjectURL(file),m=new Image(),pid=P().id,base="/dash_bg"+(pid==="1"?"":pid),used=Object.assign(bgUsed(before),bgUsed(D));
+  var BG=[".jpg","_2.jpg","_3.jpg"].map(function(s){return base+s}).find(function(f){return !used[f]})||base+".jpg";
   m.onerror=function(){msg("Этот файл не открывается как картинка")};
   m.onload=function(){
     var k=Math.min(1,1920/m.naturalWidth,1920/m.naturalHeight),c=el("canvas");c.width=Math.round(m.naturalWidth*k);c.height=Math.round(m.naturalHeight*k);
@@ -1111,7 +1117,7 @@ function bgUpload(file){
       var url=BG+"?"+Date.now();
       upload(BG,b).then(function(){return get(url)}).then(check).then(function(r){return r.blob()}).then(function(q){
         if(q.size!==b.size)throw Error("она записалась не полностью, возможно, не хватило места");
-        var pg=D.pages.find(function(p){return p.id===pid});if(!editing||!pg)return;keep();pg.bg.img=url;bgLoad();render();panel();msg("Картинка загружена ("+Math.round(b.size/1024)+" КБ). Не забудьте сохранить панель.")
+        bgNew.push(BG);var pg=D.pages.find(function(p){return p.id===pid});if(!editing||!pg)return;keep();pg.bg.img=url;bgLoad();render();panel();msg("Картинка загружена ("+Math.round(b.size/1024)+" КБ). Не забудьте сохранить панель.")
       }).catch(function(e){msg("Картинка не загрузилась: "+err(e))})},"image/jpeg",.82)};
   m.src=u}
 window.addEventListener("beforeunload",function(e){if(editing&&dirty){e.preventDefault();e.returnValue=""}});
@@ -1130,7 +1136,10 @@ function norm(o){
 function load(n){
   get(FILE).then(function(r){return r.status===404?null:check(r).text()}).then(function(t){
     msg("");
-    if(t===null){D=auto();msg("Панель ещё не настроена, виджеты расставлены автоматически. Нажмите «Править», чтобы изменить.")}
+    if(t===null){
+      /* файла нет: его могли и не создавать, а мог и пропасть при обрыве записи. Тогда выручит копия из браузера */
+      try{D=norm(JSON.parse(localStorage.getItem("dash_copy")));msg("Файла панели на плате нет, показана копия из этого браузера. Если она нужна, откройте «Править» и сохраните её.")}
+      catch(x){D=auto();msg("Панель ещё не настроена, виджеты расставлены автоматически. Нажмите «Править», чтобы изменить.")}}
     else try{D=norm(JSON.parse(t));stored=true}catch(e){
       try{D=norm(JSON.parse(localStorage.getItem("dash_copy")));stored=true;msg("Файл панели на плате повреждён, показана копия из этого браузера. Откройте «Править» и сохраните её.")}
       catch(x){D=auto();msg("Файл панели на плате повреждён, виджеты расставлены автоматически.")}}

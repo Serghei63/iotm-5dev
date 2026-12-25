@@ -65,25 +65,53 @@ volatile uint8_t connectionAttempts = 0;
 //------------------------------------------
 // Обработчики событий Wi-Fi
 //------------------------------------------
+// Обработчик событий Wi-Fi на ESP32 работает в отдельной задаче, а элементы, MQTT, задачи ts, настройки и страницы -
+// в loop(). Раньше он сам создавал элементы и запускал MQTT, и при переподключении в любой момент могла испортиться
+// память. Теперь он только отмечает событие, а обрабатывает его wifiEventsLoop() из loop()
+#define WIFI_EV_GOT_IP 1
+#define WIFI_EV_LOST 2
+#define WIFI_EV_SCAN 4
+#define WIFI_LOST_GRACE_MS 10000UL  // связь моргнула: столько ждём, пока она вернётся сама, и лишь потом включаем точку доступа
+static volatile uint32_t wifiEvents = 0;
+static unsigned long wifiLostAt = 0;
+
 void WiFiEvent(arduino_event_t *event)
 {
   switch (event->event_id)
   {
 #if defined(LIBRETINY) || defined(esp32c6_4mb) || defined(esp32c6_8mb)
-  case ARDUINO_EVENT_WIFI_STA_CONNECTED:
-#else
-  case SYSTEM_EVENT_STA_CONNECTED:
-#endif
-    // Подключились к STA
-    SerialPrint("i", "WIFI", "Connected to AP: " + WiFi.SSID());
-    // TODO если подключились, но не получили IP что будет?
-    break;
-#if defined(LIBRETINY) || defined(esp32c6_4mb) || defined(esp32c6_8mb)
   case ARDUINO_EVENT_WIFI_STA_GOT_IP:
 #else
   case SYSTEM_EVENT_STA_GOT_IP:
 #endif
-    // Получили IP от роутера
+    __atomic_or_fetch(&wifiEvents, WIFI_EV_GOT_IP, __ATOMIC_SEQ_CST);
+    break;
+#if defined(LIBRETINY) || defined(esp32c6_4mb) || defined(esp32c6_8mb)
+  case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+#else
+  case SYSTEM_EVENT_STA_DISCONNECTED:
+#endif
+    __atomic_or_fetch(&wifiEvents, WIFI_EV_LOST, __ATOMIC_SEQ_CST);
+    break;
+#if defined(LIBRETINY) || defined(esp32c6_4mb) || defined(esp32c6_8mb)
+  case ARDUINO_EVENT_WIFI_SCAN_DONE:
+#else
+  case SYSTEM_EVENT_SCAN_DONE:
+#endif
+    __atomic_or_fetch(&wifiEvents, WIFI_EV_SCAN, __ATOMIC_SEQ_CST);
+    break;
+  default:
+    break;
+  }
+}
+
+void wifiEventsLoop()
+{
+  uint32_t ev = __atomic_exchange_n(&wifiEvents, 0, __ATOMIC_SEQ_CST);
+  if (ev & WIFI_EV_GOT_IP)
+  {
+    wifiLostAt = 0;
+    SerialPrint("i", "WIFI", "Connected to AP: " + WiFi.SSID());
     // wifiReconnectTicker.detach();
     ts.remove(WIFI_SCAN);
     ts.remove(WIFI_CONN);
@@ -106,12 +134,9 @@ void WiFiEvent(arduino_event_t *event)
 
     // Отключаем AP при успешном подключении
     WiFi.softAPdisconnect(true);
-    break;
-#if defined(LIBRETINY) || defined(esp32c6_4mb) || defined(esp32c6_8mb)
-  case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
-#else
-  case SYSTEM_EVENT_STA_DISCONNECTED:
-#endif
+  }
+  if (ev & WIFI_EV_LOST)
+  {
     // Отключились от STA
     SerialPrint("i", "WIFI", "Disconnected from STA");
     // Завершаем задачу проверки сети
@@ -120,19 +145,20 @@ void WiFiEvent(arduino_event_t *event)
     { // если у нас ещё не закончились попытки подключения, то перезапускаем задачу
       Serial.print(".");
       checkConnection();
-      // wifiReconnectTicker.once_ms(WIFI_CHECK_INTERVAL, checkConnection);
     }
-    else
-    { // если попытки подключения исчерпаны, то переходим в AP
-      sendDebugTraceAndFreeMemory(false);
-      startAPMode();
-    }
-    break;
-#if defined(LIBRETINY) || defined(esp32c6_4mb) || defined(esp32c6_8mb)
-  case ARDUINO_EVENT_WIFI_SCAN_DONE:
-#else
-  case SYSTEM_EVENT_SCAN_DONE:
-#endif
+    else if (!wifiLostAt)
+      wifiLostAt = millis() | 1;
+  }
+  if (wifiLostAt && WiFi.status() == WL_CONNECTED)
+    wifiLostAt = 0;
+  if (wifiLostAt && millis() - wifiLostAt >= WIFI_LOST_GRACE_MS)
+  { // связь не вернулась, а попытки подключения исчерпаны: переходим в AP
+    wifiLostAt = 0;
+    sendDebugTraceAndFreeMemory(false);
+    startAPMode();
+  }
+  if (ev & WIFI_EV_SCAN)
+  {
     if (WiFi.scanComplete() >= 0) {
       Serial.println("Valid Scan completed");
       handleScanResults();
@@ -144,7 +170,6 @@ void WiFiEvent(arduino_event_t *event)
     // Завершилось сканирование сетей
     //Serial.println("Scan completed");
     //handleScanResults();
-    break;
   }
 }
 

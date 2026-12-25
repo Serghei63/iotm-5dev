@@ -391,8 +391,9 @@ public:
         }
         else if (syncStatus == SoftRTC_SYNC_STATUS_NOT_SET)
         {
-            valuesFlashJson = readFile(F("values.json"), 4096);
-            valuesFlashJson.replace("\r\n", "");
+            // Файл не перечитываем: в памяти те же значения, что на flash, плюс ещё не записанные. Если бы чтение
+            // не удалось (мало памяти), в памяти осталось бы слово "failed", а следующая запись стёрла бы счётчики
+            saveValuesNow();
             String valAsStr = "";
             if (jsonRead(valuesFlashJson, _id, valAsStr, _debug))
             {

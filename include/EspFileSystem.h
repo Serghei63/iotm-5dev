@@ -51,6 +51,9 @@ extern void globalVarsSync();
 // extern String getParamsJson();
 
 extern void syncSettingsFlashJson();
+extern bool reloadSettings();
+extern void pruneValues();        // после configure(): убрать из values.json значения элементов, которых больше нет     // перечитать settings.json после замены файла, true - прочитан
+extern void settingsAccepted();   // настройки в памяти получены целиком со страницы, их можно записывать
 extern void syncValuesFlashJson();   // записать значения элементов, если они отличаются от уже записанных
 extern void saveValuesNow();       // записать несохранённые значения сразу, вызывать перед перезагрузкой
 extern void saveValuesByTimer();   // записать несохранённые значения, но не чаще VALUES_SAVE_INTERVAL_MS

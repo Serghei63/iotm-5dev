@@ -129,7 +129,7 @@ bool jsonReadArray(const String &json, String key, std::vector<String> &jArray, 
     }
 
     if (doc[key].is<JsonArray>()) {
-        for (size_t i = 0; i < doc[key].size(); i++) jArray.push_back(doc[key][i].as<String>());
+        for (size_t i = 0; i < doc[key].size(); i++) jArray.push_back(doc[key][i].as<String>());  // int8_t ломался на 128 элементах
     } else {
         jArray.push_back(doc[key].as<String>());
     }

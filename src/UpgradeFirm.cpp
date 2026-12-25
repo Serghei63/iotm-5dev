@@ -392,6 +392,20 @@ String fileUpdateEnd(bool aborted) {
     return error;
 }
 
+#ifndef LIBRETINY
+// Размер файла на сервере, -1 - узнать не удалось
+static long remoteSize(const String& url) {
+    WiFiClient client;
+    HTTPClient http;
+    http.setTimeout(5000);
+    if (!http.begin(client, url)) return -1;
+    int code = http.sendRequest("HEAD");
+    long size = code == 200 ? http.getSize() : -1;
+    http.end();
+    return size;
+}
+#endif
+
 bool upgradeFS(String path) {
     bool ret = false;
     fsImageSkipped = false;
@@ -404,6 +418,16 @@ bool upgradeFS(String path) {
         saveUpdeteStatus("fs", PATH_ERROR);
         return ret;
     } 
+
+    // Образ меньше раздела записался бы, но файловая система не смонтируется и будет отформатирована: интерфейса
+    // не станет. Поэтому размер сверяем до записи, как при загрузке файлом
+    long imageSize = remoteSize(path + F("littlefs.bin"));
+    size_t total = getFSInfo().totalBytes;
+    if (imageSize > 0 && total && (imageSize < (long)total || imageSize > (long)total + 0x10000)) {
+        SerialPrint("E", F("Update"), String(F("littlefs.bin на сервере собран для другой платы: ")) + imageSize + F(" байт, раздел ") + total + F(". Обновление отменено"));
+        saveUpdeteStatus("fs", UPDATE_FAILED);
+        return ret;
+    }
 #ifdef ESP8266
     ESPhttpUpdate.rebootOnUpdate(false);
     t_httpUpdate_return retFS = ESPhttpUpdate.updateFS(wifiClient, path + F("littlefs.bin"));
@@ -532,6 +556,7 @@ static bool loadUserFile(const String& filename, String& content, bool& loaded) 
     auto file = FileFS.open(path, FILE_READ);
     if (!file) return false;
     size_t size = file.size();
+    file.setTimeout(0);  // на ESP32 иначе в конце файла ожидание на секунду
     content = file.readString();
     file.close();
     loaded = content.length() == size;

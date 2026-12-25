@@ -28,10 +28,14 @@ class ButtonIn : public IoTItem {
         else if (_pinMode == F("INPUT_PULLUP")) IoTgpio.pinMode(_pin, INPUT_PULLUP);
         else if (_pinMode == F("INPUT_PULLDOWN")) {IoTgpio.pinMode(_pin, INPUT); IoTgpio.digitalWrite(_pin, LOW);}
         
-        value.valD = _buttonState = IoTgpio.digitalRead(_pin);
-        if (_inv) value.valD = _buttonState = !_buttonState;    // инвертируем, если нужно показания
+        // В _buttonState всегда уровень на выводе, как и в loop(): раньше при inv туда клали инвертированный,
+        // и через 50 мс после старта приходило лишнее событие
+        bool restored = value.valS != "";  // значение восстановлено из values.json (needSave) или задано в val
+        _buttonState = _lastButtonState = IoTgpio.digitalRead(_pin);
+        // У фиксирующей кнопки значение - это переключаемое состояние, а не уровень: сохранённое не затираем
+        if (!(_fixState == 1 && restored)) value.valD = _inv ? !_buttonState : _buttonState;
         // сообщаем всем о стартовом статусе без генерации события
-        regEvent(_buttonState, "", false, false);
+        regEvent(value.valD, "", false, false);
     }
 
     void loop() {

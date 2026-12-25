@@ -3,7 +3,7 @@
     "configItem": [
         {
             "global": 0,
-            "name": "Кнопка подключенная к пину",
+            "name": "Кнопка на пине",
             "type": "Writing",
             "subtype": "ButtonIn",
             "id": "btn",

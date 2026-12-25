@@ -314,6 +314,10 @@ function setProblems(s) {
   if (!String(s.apssid || "").trim()) r.push({ f: "apssid", m: "У точки доступа нет названия." });
   list(s.routerssid).forEach(function (n, i) { if (n && p[i] && p[i].length < 8) r.push({ m: "Пароль сети «" + n + "» короче 8 знаков, с таким подключиться нельзя." }) });
   if (s.mqttServer && !(Number(s.mqttPort) > 0 && Number(s.mqttPort) < 65536)) r.push({ f: "mqttPort", m: "Порт MQTT: нужно число от 1 до 65535, обычно 1883." });
+  String(s.safePins || "").split(/[,; ]+/).forEach(function (x) {
+    if (!x) return; var m = /^(\d+)=([01])$/.exec(x);
+    if (!m || +m[1] > 39 || (+m[1] >= 6 && +m[1] <= 11)) r.push({ f: "safePins", m: "Выходы при сбое: «" + x + "» - нужно номер вывода=0 или 1, например 12=1. Выводы 6-11 заняты flash." })
+  });
   return r
 }
 function restore(b, sel, done) {
@@ -406,6 +410,9 @@ window.IOTM_NET = function (ctx) {
   var mq = section("MQTT"), st = el("span", "cn-s"); row(mq, "Состояние", st);
   bind(mq, "Сервер", "mqttServer", { placeholder: "не используется" }); bind(mq, "Порт", "mqttPort", { inputMode: "numeric", maxLength: 5 }); bind(mq, "Префикс", "mqttPrefix"); bind(mq, "Пользователь", "mqttUser"); bind(mq, "Пароль", "mqttPass", {}, true);
 
+  var sf = section("Выходы при сбое", "Если плата пять раз подряд перезагрузилась из-за сбоя, она запускается без конфигурации и сценария, и выходами никто не управляет. Эти выводы она тогда выставит сама. Например, 12=1 - на GPIO12 высокий уровень. Для фазового диммера вентилятора это держит симистор открытым, то есть полная скорость.");
+  bind(sf, "Выводы", "safePins", { placeholder: "12=1, 13=0" });
+
   var btn = el("button", "btn-lg cn-save", "Сохранить", { type: "button" }); root.appendChild(btn);
   function mark() { btn.classList.toggle("animate-pulse", dirty()) }
   function wrongFields() {
@@ -443,7 +450,10 @@ window.IOTM_NET = function (ctx) {
   };
   function ask(b, file) {
     box.textContent = ""; var f = el("div", "cn-f"), s = b.settings || {}, has = inside(b), info = [];
-    f.appendChild(el("p", "cn-t", (b.name ? "Плата «" + b.name + "», " : "") + (b.date || file)));
+    f.appendChild(el("p", "cn-t", (b.name ? "Плата «" + b.name + "», " : "") + (b.board ? b.board + ", " : "") + (b.date || file)));
+    var here = (app().err() || {}).bn || "", warn = el("p", "cn-t err");
+    if (b.board && here && b.board !== here) warn.textContent = "Копия сделана с платы " + b.board + ", а это " + here + ". Элементы, выводы и модули могут не подойти.";
+    if (warn.textContent) f.appendChild(warn);
     if (b.config) info.push("элементов: " + b.config.length + (b.scenario && b.scenario.trim() ? ", есть сценарий" : "") + (b.dash ? ", есть панель" : "")); if (has.net) info.push("сеть: " + (nets(s.routerssid) || "не указана")); if (has.mqtt) info.push("MQTT: " + (s.mqttServer || "не используется"));
     if (info.length) f.appendChild(el("p", "cn-t", info.join("; ")));
     var what = checks(f, has), miss = el("p", "cn-t err"); f.appendChild(miss);
@@ -454,7 +464,9 @@ window.IOTM_NET = function (ctx) {
     n.onclick = function () { box.textContent = "" };
     y.onclick = function () {
       if (!setReady()) return; if (!Object.keys(what).some(function (k) { return what[k] })) return note("Отметьте, что восстановить", "err", 4000);
-      if (!confirm("Заменить на плате: " + GROUPS.filter(function (g) { return what[g.k] }).map(function (g) { return g.t.toLowerCase().replace("wi-fi", "Wi-Fi").replace("mqtt", "MQTT") }).join("; ") + "?")) return;
+      var cur = app().set() || {}, pass = what.etc && ("weblogin" in s || "webpass" in s) && (String(s.weblogin || "") !== String(cur.weblogin || "") || String(s.webpass || "") !== String(cur.webpass || ""));
+      if (!confirm("Заменить на плате: " + GROUPS.filter(function (g) { return what[g.k] }).map(function (g) { return g.t.toLowerCase().replace("wi-fi", "Wi-Fi").replace("mqtt", "MQTT") }).join("; ") + "?" +
+        (pass ? "\n\nВместе с этим сменятся имя и пароль входа на плату: будут как на плате, с которой сделана копия." : ""))) return;
       restore(b, what, function () { box.textContent = ""; sync() })
     };
     f.scrollIntoView({ block: "nearest" })

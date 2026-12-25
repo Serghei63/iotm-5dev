@@ -3,7 +3,7 @@
     "configItem": [
         {
             "global": 0,
-            "name": "Окно ввода числа (переменная)",
+            "name": "Ввод числа",
             "type": "Reading",
             "subtype": "Variable",
             "id": "value",
@@ -20,7 +20,7 @@
         },
         {
             "global": 0,
-            "name": "Окно ввода времени",
+            "name": "Ввод времени",
             "type": "Reading",
             "subtype": "Variable",
             "id": "time",
@@ -33,7 +33,7 @@
         },
         {
             "global": 0,
-            "name": "Окно ввода даты",
+            "name": "Ввод даты",
             "type": "Reading",
             "subtype": "Variable",
             "id": "time",
@@ -46,7 +46,7 @@
         },
         {
             "global": 0,
-            "name": "Окно ввода текста",
+            "name": "Ввод текста",
             "type": "Reading",
             "subtype": "Variable",
             "id": "txt",

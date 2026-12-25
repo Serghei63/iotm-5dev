@@ -16,6 +16,7 @@
 
 void safeStartInit();           // в начале setup()
 bool safeStartActive();         // плата запущена без конфигурации и сценария
+void safeStartOutputs();        // в безопасном режиме выставить выводы из настройки safePins
 void safeStartInUse();          // к плате обратились через /edit или /update, пока не перезагружаемся
 void safeStartConfigured();     // конфигурацию только что применили заново
 void safeStartLoop();           // каждый проход loop()
@@ -24,3 +25,20 @@ void longWork();                // идёт долгая операция, пл�
 void plannedRestart();          // перезагрузка по команде, сбоем не считается
 bool timeRestored();            // время взято из памяти RTC и ещё не сверено с сервером
 String restartReason();         // почему плата включилась в последний раз
+
+// Чем основной цикл занят сейчас. Если сработает сторож или случится сбой, это попадёт в системный журнал
+void loopStage(const __FlashStringHelper* name);
+void loopStageItem(const char* id);  // строка id должна жить, пока не будет следующего loopStage
+
+// Что известно о прошлой работе платы (из памяти RTC)
+struct SafePrev {
+    bool known = false;    // запись прочитана: питание не пропадало
+    bool planned = false;  // перезагрузка по команде
+    bool watch = false;    // перезагрузил сторож основного цикла
+    bool retry = false;    // безопасный запуск закончился, пробуем обычный
+    uint32_t failures = 0; // запусков подряд со сбоем, считая этот
+    uint32_t uptime = 0;   // сколько проработала, с
+    uint32_t heapMin = 0;  // наименьший остаток памяти
+    char stage[32] = {0};  // чем была занята при сбое; "#id" - элемент
+};
+const SafePrev& safeStartPrev();

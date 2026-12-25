@@ -15,7 +15,7 @@ extern IoTScenario iotScen;  // объект управления сценари
 
 #define EVENT_FIFO_SIZE 64      // должно быть степенью двойки
 #define ORDER_FIFO_SIZE 16      // должно быть степенью двойки
-#define EVENTS_PER_LOOP 4       // сколько событий обрабатываем за один вызов handleEvent()
+#define EVENTS_MS_PER_LOOP 20   // сколько миллисекунд за один вызов handleEvent() разбираем очередь событий
 
 template <typename T, size_t CAPACITY>
 class IoTFifo {
@@ -45,6 +45,13 @@ class IoTFifo {
     }
 
     bool isEmpty() const { return _head == _tail; }
+    size_t size() const { return (_tail - _head) & MASK; }
+
+    bool contains(const T& item) const {
+        for (size_t i = _head; i != _tail; i = (i + 1) & MASK)
+            if (_buf[i] == item) return true;
+        return false;
+    }
 };
 
 struct IoTOrder {
@@ -110,6 +117,9 @@ void generateEvent(const String& id, const String& value) {
 // значение события не хранится в очереди, при обработке берется актуальное значение элемента
 void generateEvent(uint32_t idHash, const String& value) {
     if (idHash == FNV1A_EMPTY_HASH) return;
+    // значение берётся при обработке, поэтому второе такое же событие в очереди ничего не добавит.
+    // Так очередь не переполняется, когда при включении срабатывают сразу все элементы
+    if (eventFifo.contains(idHash)) return;
     if (!eventFifo.push(idHash)) {
         IoTItem* item = findIoTItem(idHash);
         SerialPrint("E", F("EVENT"), String(F("event queue full, event lost ")) + (item ? item->getID() : String(idHash)));
@@ -119,7 +129,11 @@ void generateEvent(uint32_t idHash, const String& value) {
 //эта функция будет вызываться в loop()
 void handleEvent() {
     uint32_t idHash;
-    for (int i = 0; i < EVENTS_PER_LOOP && eventFifo.pop(idHash); i++) {
+    unsigned long start = millis();
+    // Разбираем то, что уже было в очереди, но не дольше EVENTS_MS_PER_LOOP. События, порождённые при этом
+    // сценарием, ждут следующего прохода: иначе сценарий, который сам себе порождает события, остановил бы остальную работу
+    size_t left = eventFifo.size();
+    while (left-- && millis() - start < EVENTS_MS_PER_LOOP && eventFifo.pop(idHash)) {
         IoTItem* eventIoTItem = findIoTItem(idHash);
         if (!eventIoTItem) continue;  // элемент мог быть удален до обработки события (сетевой или после переконфигурирования)
 

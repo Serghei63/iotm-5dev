@@ -78,7 +78,10 @@ public:
             SerialPrint("E", F("Loging"), "'" + id + F("' Сant loging - time not synchronized, return"));
             return;
         }
-        if (hasDayChanged())
+        // Старые файлы удаляем и при первой точке после включения: если плату выключают на ночь,
+        // смену даты без перезагрузки она не застаёт, и файлы копились бы до заполнения памяти
+        bool first = firstTimeInit;
+        if (hasDayChanged() || first)
             deleteOldFile();
 
         // неисправный датчик отдаёт nan: такая точка испортила бы файл графика
@@ -122,8 +125,8 @@ public:
         int lines = countJsonObj(filePath, size);
         SerialPrint("i", F("Loging"), "'" + id + "' " + "lines = " + String(lines) + ", size = " + String(size));
 
-        // если количество строк до заданной величины и дата не менялась
-        if (lines <= points && !hasDayChanged())
+        // если количество строк до заданной величины (смену даты проверили выше: файл не сегодняшний - создаётся новый)
+        if (lines <= points)
         {
             // просто добавим в существующий файл новые данные
             addNewDataToExistingFile(filePath, logData);
@@ -152,7 +155,10 @@ public:
             SerialPrint("E", F("LogingEvent"), "'" + id + F("' Сant loging - time not synchronized, return"));
             return;
         }
-        if (hasDayChanged())
+        // Старые файлы удаляем и при первой точке после включения: если плату выключают на ночь,
+        // смену даты без перезагрузки она не застаёт, и файлы копились бы до заполнения памяти
+        bool first = firstTimeInit;
+        if (hasDayChanged() || first)
             deleteOldFile();
 
         float y = value.toFloat();
@@ -191,8 +197,8 @@ public:
         int lines = countJsonObj(filePath, size);
         SerialPrint("i", F("LogingEvent"), "'" + id + "' " + "lines = " + String(lines) + ", size = " + String(size));
 
-        // если количество строк до заданной величины и дата не менялась
-        if (lines <= points && !hasDayChanged())
+        // если количество строк до заданной величины (смену даты проверили выше: файл не сегодняшний - создаётся новый)
+        if (lines <= points)
         {
             // просто добавим в существующий файл новые данные
             addNewDataToExistingFile(filePath, logData);
@@ -373,30 +379,41 @@ public:
         cleanDirectory(dir);
     }
 
+    unsigned long _fsCheckAt = 0;
+    bool _fsChecked = false;
+
+    // Свободное место считаем не на каждой точке, а раз в минуту: на 14 МБ обход файловой системы заметен.
+    // Удаляем самый старый файл (имя - время его создания), и никогда - текущий
     void deleteLastFile()
     {
+        if (_fsChecked && millis() - _fsCheckAt < 60000UL) return;
+        _fsChecked = true;
+        _fsCheckAt = millis();
         IoTFSInfo tmp = getFSInfo();
+        if (tmp.freePer > 10.00) return;
         SerialPrint("i", "Loging", String(tmp.freePer) + F(" % free flash remaining"));
-        if (tmp.freePer <= 10.00)
+        String dir = "/lg/" + id;
+        String current = readDataDB(id);
+        filesList = getFilesList(dir);
+        String oldest;
+        unsigned long oldestTime = 0;
+        while (filesList.length())
         {
-            String dir = "/lg/" + id;
-            filesList = getFilesList(dir);
-            int i = 0;
-            while (filesList.length())
+            int p = filesList.indexOf(';');
+            String name = p < 0 ? filesList : filesList.substring(0, p);
+            filesList = p < 0 ? String() : filesList.substring(p + 1);
+            if (name == "" || dir + name == current) continue;
+            unsigned long t = strtoul(name.c_str() + (name.startsWith("/") ? 1 : 0), nullptr, 10);
+            if (oldest == "" || t < oldestTime)
             {
-                String path = selectToMarker(filesList, ";");
-                path = dir + path;
-                i++;
-                if (i == 1)
-                {
-                    removeFile(path);
-                    SerialPrint("!", "Loging", String(i) + ") " + path + F(" => oldest files been deleted"));
-                    return;
-                }
-
-                filesList = deleteBeforeDelimiter(filesList, ";");
+                oldest = name;
+                oldestTime = t;
             }
         }
+        if (oldest == "") return;
+        removeFile(dir + oldest);
+        _fsChecked = false;  // проверим снова на следующей точке: может понадобиться удалить ещё
+        SerialPrint("!", "Loging", dir + oldest + F(" => oldest file deleted"));
     }
 
     void deleteOldFile()
